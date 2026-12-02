@@ -61,7 +61,7 @@ the profile stays authoritative). Required keys:
 |---|---|---|
 | `BINDING` | the bound `bindings/<name>/` | `gh-issue` |
 | `SDLC_CLI` | the binding's deterministic core invocation, or `none` | `node sdlc/bindings/gh-issue/sdlc.mjs` |
-| `SPEC_VERSION` | the framework git tag this profile was written against | `v2.0.0` |
+| `SPEC_VERSION` | the upstream release tag this profile was written against | `model-repo v0.1.0` |
 | `PROJECT` | Project name (appears in every worker's opening line) | `Acme API` |
 | `REPO_PATH` | Local working directory the scheduled agent runs in | `C:\work\acme` |
 | `WORKER_AGENT` | The isolated worker agent's `subagent_type` name | `acme-sdlc-worker` |
@@ -266,3 +266,32 @@ Because core and binding files are copied unedited, a re-sync is a plain overwri
 `sdlc/README.md`, `sdlc/lanes/`, `sdlc/dispatch.md`, and `sdlc/bindings/` from a newer tag, then
 bumping `SPEC_VERSION` — your profile and any declared deviations are the only local state. Diff
 the profile against the new `PROFILE.md` template for keys added since your version.
+
+**Versions and releases.** model-repo releases the spec as semver tags `vX.Y.Z`, recorded in the
+root `CHANGELOG.md`. While the spec is at `0.x`, a breaking change bumps MINOR and anything else
+bumps PATCH; the full rule is in the CHANGELOG header. Each entry carries a **Porting notes** block
+with four bullets: placeholders, lane behaviour, CLI commands, and breaking. The release process:
+
+1. Release prep (human) writes the CHANGELOG entry in a PR to `dev`, from the Downstream impact
+   statement every PR body already carries. Entries may collect under `## Unreleased` between
+   releases.
+2. The human merges `dev` into the release branch, then creates an annotated `vX.Y.Z` tag on that
+   release merge commit. Publishing a GitHub release from the entry is optional.
+3. Workers never create or push tags: the release branch is off-limits to them.
+
+**Pin convention.** A fork's `sdlc/PROFILE.md` records `SPEC_VERSION` as `model-repo vX.Y.Z`, and
+lists its local adaptations in that profile's `## Known deviations from spec`. Re-sync tag to tag:
+read the Porting notes of every release after your pin, oldest first, then overwrite and bump the
+pin. Each bullet obliges a fork as follows:
+
+- **Placeholders** — diff your profile against the new `PROFILE.md` template and fill new keys.
+- **Lane behaviour** — re-read the named lanes and check your declared deviations still apply.
+- **CLI commands** — re-copy the binding and re-run its tests.
+- **Breaking** — follow the entry's migration line before the overwrite.
+
+A bare-sha pin stays legal only for a sync of unreleased `dev` work; the next sync moves it to a
+tag.
+
+**Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
+one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
+or updates its line in its port-back PR, so a port-back shows where an improvement came from.

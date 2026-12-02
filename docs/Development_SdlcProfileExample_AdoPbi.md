@@ -8,7 +8,7 @@ A single ADO repo (a mono-repo or a small tool) where **one PBI is a shippable u
 Features in the pipeline's model, stage Tasks for locks and working memory, one ADO PR per PBI.
 Bindings per [Development_SdlcComposability.md](Development_SdlcComposability.md).
 
-Spec version: `v2.0.0`
+Spec version: `model-repo v0.1.0`
 
 ## Keys
 
@@ -16,7 +16,7 @@ Spec version: `v2.0.0`
 |---|---|
 | `BINDING` | `ado-pbi` |
 | `SDLC_CLI` | `pwsh ./sdlc.ps1` (the `ado-feature` core with the Feature level dropped) |
-| `SPEC_VERSION` | `v2.0.0` |
+| `SPEC_VERSION` | `model-repo v0.1.0` |
 | `PROJECT` | `monotool` |
 | `REPO_PATH` | `C:\work\monotool` |
 | `WORKER_AGENT` | `monotool-sdlc-worker` |
