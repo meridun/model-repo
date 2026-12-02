@@ -187,7 +187,9 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    requirement that misstates the author text — BOUNCE to the owning lane, even if you would
    otherwise PARK for a human answer. Don't carry it as a note or a workaround. Put the defect
    (with evidence) and any question you would have parked on in the bounce body, so the owning
-   lane fixes the one and the question isn't lost. The bounce cap below still applies.
+   lane fixes the one and the question isn't lost. The bounce cap below still applies. An open
+   clarification marker in a consumed section is not a defect but a missing input: the lane
+   PARKs on it (see *Clarification markers* under evidence anatomy).
 
    **Bounce cap (bounded loops).** Before EMITting a BOUNCE, read the issue's outcome history
    (`history`) for this lane's prior BOUNCEs to the same target lane for the same class of
@@ -274,6 +276,34 @@ body, Feature description, PBI description) is the binding's `read` / `write-sec
 | `## Acceptance criteria` | intake | build, verify |
 | `## Design` *(when the UX track ran)* | design | build |
 | `## Implementation plan` (baseline SHA, lessons applied, approach, touched paths, risky seams, test strategy, out of scope) | design | **human at queued**, build |
+
+### Clarification markers
+
+An unresolved ambiguity is never carried forward as prose. Its author writes one canonical
+inline marker at the point of ambiguity, so "is this section settled?" is a search for the
+literal prefix `[NEEDS CLARIFICATION:`, not a judgment each lane repeats:
+
+    [NEEDS CLARIFICATION: <question> Recommended: <answer>]
+
+- **Where.** Only in `## Requirements`, `## Acceptance criteria` (written by intake) and
+  `## Implementation plan` (written by design). Only the lane that owns a section writes a
+  marker in it.
+- **When.** Only for a missing input with **no defensible default**. Where a reasonable default
+  exists, the worker decides and the human vetoes later (at `stage:queued` for the plan, through
+  intake's debate for scope). A marker is not a way to avoid deciding.
+- **Gate.** A lane may not ADVANCE while an open marker sits in any section it **owns or
+  consumes at its own stage**: intake checks `## Requirements` and `## Acceptance criteria`;
+  design checks those two and `## Implementation plan`. An open marker means PARK
+  (`sdlc:needs-human`, lane unchanged), with **every** open marker gathered into **one**
+  checklist comment, one item per marker: `- [ ] <section>: <question> (recommended: <answer>)`.
+- **Resume.** After the human answers in-thread, the worker replaces each answered marker **in
+  place** with the settled text (`write-section`; the body holds only the current version), then
+  proceeds. A marker left unanswered stays, and the item re-PARKs with the same checklist.
+  Design may replace a marker in intake's sections, touching only the marker span; that is the
+  one exception to section ownership.
+- **Grandfather clause.** Items already past a lane when this rule lands are not re-gated:
+  build, verify, audit and ship do not scan for markers, and no lane scans sections it neither
+  owns nor consumes at its stage.
 
 ## Files
 

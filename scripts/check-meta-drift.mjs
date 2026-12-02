@@ -23,6 +23,9 @@
  *      Skipped (with a note) outside a git checkout.
  *   6. copilot-instructions.md (L1) exceeding the L1 length cap stated in L1
  *      itself and in `proj-doc-tiers`. Same line count as rule 3.
+ *   7. The clarification-marker anchor (`[NEEDS CLARIFICATION:`) missing from
+ *      sdlc/README.md (which defines it) or the intake/design lane prompts
+ *      (which enforce it). A missing file counts as missing the marker.
  *
  * Intentionally dumb: line counts + a reference regex, no markdown parsing.
  *
@@ -53,6 +56,23 @@ export const SKILL_LINE_CAP = 400;
 
 // L1 length cap declared in copilot-instructions.md and proj-doc-tiers.
 export const L1_LINE_CAP = 100;
+
+// Literal anchor of the clarification marker defined in sdlc/README.md (issue #29).
+export const CLARIFICATION_MARKER = '[NEEDS CLARIFICATION:';
+
+// Core files that must define or enforce the marker (repo-relative POSIX paths).
+export const CLARIFICATION_MARKER_FILES = [
+  'sdlc/README.md',
+  'sdlc/lanes/intake.md',
+  'sdlc/lanes/design.md',
+];
+
+/** Paths of `{path, text}` entries whose text lacks the literal `marker`, in input order. */
+export function filesMissingMarker(entries, marker) {
+  return (entries ?? [])
+    .filter((e) => typeof e?.text !== 'string' || !e.text.includes(marker))
+    .map((e) => e.path);
+}
 
 // Matches an proj-* reference token. Trailing punctuation (backticks, commas,
 // slashes for possessive `proj-x/y`) is excluded by the char class.
@@ -289,6 +309,24 @@ async function main() {
     errors.push(
       `${path.relative(ROOT, COPILOT_INSTRUCTIONS)}: ${fileLineCount(l1Raw)} lines exceeds the L1 cap of ` +
         `${L1_LINE_CAP}. Move detail to an L2 skill or L3 doc and leave a pointer (see proj-doc-tiers).`,
+    );
+  }
+
+  // Rule 7: clarification-marker anchor present in the core files that define/enforce it.
+  const markerEntries = [];
+  for (const rel of CLARIFICATION_MARKER_FILES) {
+    let text = null;
+    try {
+      text = await fs.readFile(path.join(ROOT, ...rel.split('/')), 'utf8');
+    } catch {
+      // Missing file — counts as missing the marker.
+    }
+    markerEntries.push({ path: rel, text });
+  }
+  for (const rel of filesMissingMarker(markerEntries, CLARIFICATION_MARKER)) {
+    errors.push(
+      `${rel}: does not contain the clarification marker "${CLARIFICATION_MARKER}" ` +
+        '(rule 7). The README defines it; the intake and design lanes enforce it.',
     );
   }
 
