@@ -293,5 +293,5 @@ A bare-sha pin stays legal only for a sync of unreleased `dev` work; the next sy
 tag.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
-one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds or updates its line in
-its port-back PR, so a port-back shows where an improvement came from.
+one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
+or updates its line in its port-back PR, so a port-back shows where an improvement came from.
