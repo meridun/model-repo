@@ -99,9 +99,9 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    is a known failure class — lesson of #640). How ownership is proven is the binding's
    **lock-substrate contract** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1): an
    append-only server-timestamped record needs the binding's claim-verify ritual; a
-   compare-and-swap write collapses it to one conditional write. Either way, the boundary between "settled" and "live" claims is a
-   machine-visible event the binding names (every outcome EMIT releases the lock, and a reaper
-   strip correctly invalidates earlier claims).
+   compare-and-swap write collapses it to one conditional write. Either way, the boundary
+   between "settled" and "live" claims is a machine-visible event the binding names (every
+   outcome EMIT releases the lock, and a reaper strip correctly invalidates earlier claims).
 
    The lock is machine-owned and volatile; the dispatcher's reaper may strip it, and it re-checks
    the claim's owner + age immediately before doing so.

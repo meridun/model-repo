@@ -11,8 +11,9 @@ picked not edited), **profile** (the one file you fill) — see [`sdlc/README.md
   the tracker-neutral tools (`tools/`). Keep the path — the gh-issue CLI resolves your repo root
   as three directories above itself, and every pointer in this guide assumes `sdlc/` at the root.
   You may delete the `bindings/<name>/` directories you don't bind. Doc pointers inside `sdlc/`
-  resolve through the `SDLC_DOCS` key and the docs skill through `DOCS_SKILL`, so no file in the
-  tree needs an edit beyond `PROFILE.md`.
+  resolve through the `SDLC_DOCS` key and the docs skill through `DOCS_SKILL`, so no prompt or
+  binding doc in the tree needs an edit beyond `PROFILE.md` (the gh-issue CLI's constants are
+  still adapted per § 4).
 - `.github/agents/sdlc-worker.agent.md` → your harness's agent dir, with the matching frontmatter from that file:
   - Claude Code: `.claude/agents/<WORKER_AGENT>.md`
   - GitHub Copilot: `.github/agents/<WORKER_AGENT>.agent.md`
