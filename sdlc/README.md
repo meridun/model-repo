@@ -173,6 +173,8 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      ownership:** build resolves merge conflicts; verify and audit never do — a conflicted merge
      there is a BOUNCE → `stage:build` naming the conflicting paths. Ship always merges (the PR must
      be mergeable) and may resolve docs-only conflicts itself; code conflicts BOUNCE to build.
+     Build also merges unconditionally in one case: an item bounced to it by ship's post-merge
+     check, where the failure usually lives in non-overlapping paths (`lanes/build.md`).
    - **Tree hygiene.** Before any branch switch, record the entry branch
      (`git rev-parse --abbrev-ref HEAD`) and restore exactly it before EMIT — never `<PROD_BRANCH>`
      (release, off-limits) and never a guessed default. Never stash, discard, or overwrite
@@ -283,10 +285,10 @@ body, Feature description, PBI description) is the binding's `read` / `write-sec
 | [`focus.md`](focus.md) | *(dispatcher — one cycle filtered to one issue)* | manual, on request; a thin delta over `dispatch.md` |
 | [`lanes/intake.md`](lanes/intake.md) | `stage:intake` → `stage:design` *(or `stage:verify`, already-built floor)* | triage, dedup, dependency edges, requirements + AC authoring, decision debates + close sweep |
 | [`lanes/design.md`](lanes/design.md) | `stage:design` → `stage:queued` | standard phase: implementation plan (spec track) for every item; optional UX track |
-| [`lanes/build.md`](lanes/build.md) | `stage:build` → `stage:verify` | execute the reviewed plan → implement + targeted tests |
-| [`lanes/verify.md`](lanes/verify.md) | `stage:verify` → `stage:audit` | full suite + real-run smoke |
+| [`lanes/build.md`](lanes/build.md) | `stage:build` → `stage:verify` | baseline check, then execute the reviewed plan → red-first tests + implementation |
+| [`lanes/verify.md`](lanes/verify.md) | `stage:verify` → `stage:audit` | full suite + real-run smoke + red-green ledger check |
 | [`lanes/audit.md`](lanes/audit.md) | `stage:audit` → `stage:ship` | read-only security/invariant review of the diff |
-| [`lanes/ship.md`](lanes/ship.md) | `stage:ship` → *(closed on merge)* | docs fan-out + open PR |
+| [`lanes/ship.md`](lanes/ship.md) | `stage:ship` → *(closed on merge)* | evidence-at-HEAD gate + docs fan-out + open PR with proof of work |
 | [`tools/check-lint-baseline.mjs`](tools/check-lint-baseline.mjs) | — | tracker-neutral lint ratchet (optional `<LINT_CMD>` binding) |
 
 `intake` additionally runs a **close sweep** every pass (its step 0): post-close bookkeeping for

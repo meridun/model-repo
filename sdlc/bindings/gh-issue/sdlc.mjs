@@ -112,8 +112,10 @@ export const STAGE_GRAPH = {
   verify: ['audit', 'build'],
   audit: ['ship', 'build'],
   // ship has no *forward* edge (the ship worker opens a PR; the merge closes
-  // the issue) — its only edge is the conflict bounce back to build when an
-  // open PR conflicts with the default branch (dispatch step 0a.3).
+  // the issue) — its only edge is the bounce back to build: an open PR that
+  // conflicts with the default branch (dispatch step 0a.3), or the ship
+  // lane's own bounces (code conflict, code committed after the audited SHA,
+  // a red post-merge check — see lanes/ship.md).
   ship: ['build'],
 };
 
