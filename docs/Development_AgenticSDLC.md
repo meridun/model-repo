@@ -5,8 +5,9 @@ This is the *why* behind the prompts. Read it once; the prompts are self-contain
 > **Canonical source.** This repo is the upstream for the agentic SDLC. It was seeded from
 > [meridun/agentic-sdlc](https://github.com/meridun/agentic-sdlc) at **`34b769e`** (2026-09-05),
 > which is now retired; the `ado-feature` / `ado-pbi` bindings and their profile examples were
-> carried across on 2026-09-29. Downstream forks pin a model-repo tag or sha in their profile's
-> `SPEC_VERSION` and re-sync per [proj-upstream-sync](../.github/skills/proj-upstream-sync/SKILL.md):
+> carried across on 2026-09-29. Downstream forks pin a model-repo release (`model-repo vX.Y.Z`)
+> in their profile's `SPEC_VERSION`, read the `CHANGELOG.md` Porting notes of each later release,
+> and re-sync per [proj-upstream-sync](../.github/skills/proj-upstream-sync/SKILL.md):
 > diff `sdlc/`, `test/`, `.github/agents/sdlc-worker.agent.md`, `docs/Development_AgenticSDLC.md`
 > and `docs/Development_Sdlc*.md`. Local conventions of this copy: `PROD_BRANCH=main` in
 > `sdlc/bindings/gh-issue/sdlc.mjs` and the profile; the `proj-doc-tiers` skill name in

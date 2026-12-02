@@ -7,7 +7,7 @@ locking, status block, stage Tasks, PBI state machine — is the binding
 ([`ado-feature/BINDING.md`](../sdlc/bindings/ado-feature/BINDING.md)); this profile carries
 only what is project-specific. Bindings per [Development_SdlcComposability.md](Development_SdlcComposability.md).
 
-Spec version: `v2.0.0`
+Spec version: `model-repo v0.1.0`
 
 ## Keys
 
@@ -15,7 +15,7 @@ Spec version: `v2.0.0`
 |---|---|
 | `BINDING` | `ado-feature` |
 | `SDLC_CLI` | `pwsh ./sdlc.ps1` (local implementation of the binding's operation table) |
-| `SPEC_VERSION` | `v2.0.0` |
+| `SPEC_VERSION` | `model-repo v0.1.0` |
 | `PROJECT` | `work` |
 | `REPO_PATH` | per repo: `core-api`, `webapp`, `utility` checkouts |
 | `WORKER_AGENT` | `work-sdlc-worker` (`.github/agents/work-sdlc-worker.agent.md`) |

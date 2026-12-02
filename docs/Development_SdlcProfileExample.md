@@ -5,7 +5,7 @@ reference CLI installed, the collapsed spine tail. Distilled from a live single-
 the project name is genericized to `acme`. A filled copy of [`sdlc/PROFILE.md`](../sdlc/PROFILE.md);
 bindings per [Development_SdlcComposability.md](Development_SdlcComposability.md).
 
-Spec version: `v2.0.0`
+Spec version: `model-repo v0.1.0`
 
 ## Keys
 
@@ -13,7 +13,7 @@ Spec version: `v2.0.0`
 |---|---|
 | `BINDING` | `gh-issue` |
 | `SDLC_CLI` | `node sdlc/bindings/gh-issue/sdlc.mjs` |
-| `SPEC_VERSION` | `v2.0.0` |
+| `SPEC_VERSION` | `model-repo v0.1.0` |
 | `PROJECT` | `acme` |
 | `REPO_PATH` | `C:\work\acme` |
 | `WORKER_AGENT` | `acme-sdlc-worker` |

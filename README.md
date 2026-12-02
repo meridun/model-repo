@@ -27,8 +27,11 @@ with it, or substitute your own and say so in the pin. Projects keep an **adopti
 `## Shared config` table in their README: component → adopted / partial / declined → pin →
 reason) so decisions, including opt-outs, are explicit and revisitable.
 
-Sync is manual and ad hoc — no version negotiation. Three things keep it cheap for an agent:
+Sync is manual and ad hoc — no version negotiation. Four things keep it cheap for an agent:
 
+- **Releases.** model-repo is tagged `vX.Y.Z`, and [`CHANGELOG.md`](CHANGELOG.md) carries
+  Porting notes per release; forks pin a tag and re-sync tag to tag
+  ([Adoption §10](docs/Development_SdlcAdoption.md#10-staying-current)).
 - **Component inventory** (next section). The unit of comparison is a component, never the whole
   repo.
 - **Provenance pins.** Each component's L3 doc carries a `> **Upstream pin:**` line. Here it names
@@ -57,6 +60,14 @@ substantive improvement (or a bug fix) is a port candidate.
 | Role-based model routing | `.github/agents/*.agent.md` (except `sdlc-worker`), `## Orchestration` in L1, `docs/Development_ModelRouting.md` | config sync (or hand-copy agents to `.claude/agents/`) | any subset of roles; policy section without agents | pilotfish **v1.1.2** — pin in `docs/Development_ModelRouting.md` |
 | Agentic SDLC pipeline | `sdlc/` (core `README.md` + `lanes/` + `dispatch.md` + `focus.md`; `bindings/gh-issue/` with the reference CLI `sdlc.mjs` and `labels.md`; `bindings/ado-feature/`, `bindings/ado-pbi/`; `PROFILE.md`; `tools/` lint ratchet), `test/sdlc.test.mjs`, `test/check-lint-baseline.test.mjs`, `.github/agents/sdlc-worker.agent.md`, `.github/workflows/ci.yml`, `docs/Development_AgenticSDLC.md`, `docs/Development_Sdlc*.md` | `gh` ≥ 2.86 + GitHub Issues (native dependency edges); Node for the CLI and ratchet only | three layers per `Development_SdlcComposability.md`: normative spec docs only → + core prompts and binding → + reference CLI; individual lanes; the lint ratchet (`sdlc/tools/`) alone. Azure DevOps bindings (`bindings/ado-feature`, `bindings/ado-pbi`) with worked profiles in `docs/Development_SdlcProfileExample_Ado*.md` | **canonical here** — seeded from meridun/agentic-sdlc 34b769e (2026-09-05, retired); prompt refinements ported from meridun/IsekaiOnline 122df3187 (2026-09-29) |
 | Upstream sync procedure | `.github/skills/proj-upstream-sync/` | — | — | originated here |
+
+## Known downstreams
+
+Forks that pin model-repo, so a port-back shows where an improvement came from. A fork adds or
+updates its line in its port-back PR.
+
+- meridun/IsekaiOnline — `72ceda9` (pre-tag sha pin)
+- meridun/vtk — `d97e6b6` (pre-tag sha pin)
 
 ## Bootstrapping a new repo (template use)
 

@@ -15,7 +15,7 @@ Required:
 |---|---|---|
 | `BINDING` | `gh-issue` | which `bindings/<name>/BINDING.md` is bound (`gh-issue` here; `ado-feature` · `ado-pbi` also carried) |
 | `SDLC_CLI` | `node C:/Claude/model-repo/sdlc/bindings/gh-issue/sdlc.mjs` | the binding's deterministic core invocation, or `none` (`sdlc …` in any prompt means this). Pinned to the main checkout by absolute path so a worker inside an issue worktree never runs its branch's unmerged copy of the CLI; machine-specific — rebind per machine and on adoption |
-| `SPEC_VERSION` | `model-repo@dev` | this repo is the canonical spec; downstream profiles record the model-repo tag or sha they track (see `docs/Development_AgenticSDLC.md`) |
+| `SPEC_VERSION` | `model-repo v0.1.0` | this repo is the canonical spec; its own release tag. Downstream profiles record the model-repo release they track as `model-repo vX.Y.Z` (see `docs/Development_SdlcAdoption.md` §10) |
 | `PROJECT` | `model-repo` | project name (every worker's opening line) |
 | `REPO_PATH` | `C:/Claude/model-repo` (machine-specific, like `SDLC_CLI`) | local working directory the scheduled agent runs in |
 | `WORKER_AGENT` | `sdlc-worker` | the isolated worker agent's `subagent_type` name — `.github/agents/sdlc-worker.agent.md` here; rename project-scoped (e.g. `acme-sdlc-worker`) on adoption |
