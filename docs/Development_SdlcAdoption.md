@@ -137,7 +137,7 @@ backlog whose dependencies live in prose (`Depends on #n`, `Blocked by #n`) and 
 review the proposals; afterwards `cycle-prep` runs the same pass every cycle (its
 `=== deps-migrate ===` section, applied under `--apply` — the binding's `dep-migrate` op) so
 prose on newly filed issues is converted without waiting for intake. `<SDLC_CLI>` below is your
-profile's value for that key (see the § 3 table). The migration is a dry run by default:
+profile's `SDLC_CLI` value (see the § 3 table). The migration is a dry run by default:
 
 ```bash
 <SDLC_CLI> deps --migrate
