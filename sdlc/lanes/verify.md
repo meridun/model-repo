@@ -118,6 +118,33 @@ spawn it.
     **BOUNCE → build** (failure class: missing red evidence). The no-branch fallback (code already on `<DEFAULT_BRANCH>`) cannot
     revert shipped code in place — record "red not demonstrable, change already merged" per
     criterion instead.
+- **Acceptance-criteria drift check.** Read the `### Acceptance criteria snapshot` in design's
+  **newest** ADVANCE comment (`history`) and compare it with the current `## Acceptance criteria`
+  section, ignoring checkbox state (workers may tick boxes) and whitespace-only reflow.
+  Identical → record "AC unchanged since queued gate". Different, and the reviewed plan names
+  the change or an in-thread human comment states or accepts the edit → cite it and do not
+  bounce. Otherwise **BOUNCE → `stage:build`** (failure class: acceptance-criteria drift),
+  naming the changed criteria with old and new text. Say in the body which way it should be
+  fixed. Usually build restores the snapshot. If the new text corrects a criterion that was
+  factually wrong (it contradicted the author text, the code, or `<INVARIANTS>`), say so with
+  the evidence: build then bounces on to `stage:intake`, which owns the criteria, so intake
+  re-ratifies them and design re-snapshots. Verify has no direct edge to intake.
+- **Pre-existing test weakening check.** Review `git diff origin/<DEFAULT_BRANCH>...HEAD`
+  restricted to test files that exist at the merge base. Look for deleted test files or cases,
+  removed or loosened assertions, newly skipped, disabled, or focused tests, relaxed expected
+  values or tolerances, and broadened catch-alls. Each finding the plan's *Pre-existing test
+  changes* line does not name is a **BOUNCE → `stage:build`** (failure class: pre-existing test
+  weakened). Record the result either way: "no pre-existing test weakened", or each finding with
+  the plan line that authorizes it. A test change that tightens or extends an existing test is
+  not a finding.
+- **Grandfathering for both checks — narrow, never a bypass.** If design's newest ADVANCE
+  comment has no AC snapshot (design ran before the rule, or intake's already-built floor
+  bypassed design), record the AC check as "not applicable: no queued-gate snapshot
+  (<reason>)" and do not bounce for it. A plan with no *Pre-existing test changes* line is read
+  as `none`, with one exception: when design's newest ADVANCE predates the rule (it has no
+  snapshot), judge each test finding against the plan's prose instead and report it without
+  bouncing. A missing snapshot exempts only these, and only when design's newest ADVANCE lacks
+  it — nothing build does can cause that.
 - **Check the diff against the issue body's `## Implementation plan`** — the reviewed plan is the
   spec; an unexplained deviation (files touched outside the plan with no ADVANCE-comment
   rationale) is a BOUNCE.
@@ -129,14 +156,19 @@ spawn it.
   pushed, merge and specs included — ship checks later commits against it), suites run
   and results, the per-AC coverage ledger (which ACs were walked and how — unit vs end-to-end),
   the red-green check (which reds you re-proved, which you took from build's ledger),
-  evidence, and what audit should aim its security/invariant pass at.
+  the acceptance-criteria drift result and the pre-existing test weakening result (each
+  including any not-applicable reason), evidence, and what audit should aim its security/invariant pass at.
 - **BOUNCE → `stage:build`** — any test red, any AC unmet, any invariant violated, a regression,
-  or a red-green failure (missing red evidence, or a test that passes without the implementation).
+  or a red-green failure (missing red evidence, or a test that passes without the implementation),
+  acceptance-criteria drift the plan does not name, or a pre-existing test weakened outside the
+  plan.
   Swap `stage:verify` → `stage:build`, remove `sdlc:wip`, comment the **specific** failure (test name
   + output, or the AC with observed-vs-expected). Build fixes on the same branch (idempotent continue).
   Apply the README **bounce cap**: two prior verify→build bounces on this issue for the same failure
   class (the `bounces:` line of `sdlc context <issue>` gives the pair counts; the class is your call)
   → PARK with the loop history instead of a third bounce.
+  The two spec-integrity classes (acceptance-criteria drift, pre-existing test weakened) each
+  count separately under the cap.
   **Verify validates; it does not fix** — don't patch the code yourself.
 - **PARK** — needs a human call: the environment won't stand up, a nondeterministic/flaky failure
   needs judgment, the AC's expected behavior is genuinely ambiguous, or the change **meets the AC but
@@ -161,6 +193,10 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   Items that provably predate the rule or never passed through build (no build ADVANCE, or one
   with neither baseline nor ledger) are not bounced for the missing section — verify establishes
   the red itself. A build ADVANCE with a baseline but no ledger is a bounce.
+- **The spec and the existing tests are fixed.** Verify compares `## Acceptance criteria` to the
+  snapshot in design's newest ADVANCE and reviews the diff for weakened pre-existing tests;
+  either change the plan does not name is a bounce. Items whose design ADVANCE carries no
+  snapshot are recorded not applicable, never bounced for it.
 - **Prior work is re-checked, not trusted.** An existing report — green or not, current HEAD or
   not — is re-run, never skipped on (README WORK); a human's rewind comment says where to look
   first. Evidence that the work already shipped (merged PR) → PARK with the evidence for a human to
