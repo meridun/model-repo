@@ -279,6 +279,43 @@ their own body sections. A worker reconstructs its entire
 context from `gh issue view` + the branch. This is what lets the whole thing survive process death,
 run headless on a cron, and be debugged by a human reading one issue top to bottom.
 
+## Evidence gates — what each lane must prove, not just do
+
+Three checks make the evidence a lane hands on trustworthy rather than merely present. Each
+closes a gap where a pass could look complete while proving nothing.
+
+- **Baseline before code (build).** A build pass first runs the targeted tests on the worktree
+  as found. A red `<DEFAULT_BRANCH>` is a readiness regression (bounce to queued behind the
+  issue that covers it, or PARK) — never something to build on or fix inside an unrelated
+  branch. On a continued branch the worker attributes a red before coding: unfinished work,
+  merge fallout it owns, or a broken base. Without the baseline, every later red is ambiguous.
+- **Red before green (build → verify).** A test that never failed is not evidence. For each
+  behavior-changing acceptance criterion, build writes the test first and records a
+  right-reason red, then the green, in a **Red-green ledger** in its ADVANCE comment;
+  exemptions (behavior-preserving refactor, docs/config-only, not forceable) are stated, never
+  implied. Verify checks the ledger against the criteria and re-proves at least one red itself
+  by reverting the implementation in the worktree and restoring it. **Grandfathering is built
+  in, and narrow:** an item that never passed through build, or whose build ADVANCE has neither
+  a baseline section nor a ledger (written under the old prompt), is not bounced for the missing
+  section; verify establishes the red itself and bounces only a test that fails to go red. A
+  build ADVANCE with a baseline but no ledger was written under the rule and is a bounce — so
+  omitting the ledger is not a way around it. New code is reverted to a neutral stub, not
+  deleted, so the red is an assertion failure rather than an import error.
+- **Evidence at HEAD (ship).** Verify and audit record the branch HEAD SHA they evaluated. Ship
+  bounces to build if the branch carries non-doc commits after the audited SHA (reports with no
+  SHA fall back to comment dates), runs the full suite once when the tree it is about to
+  ship differs from the audited one outside the docs — its own `origin/<DEFAULT_BRANCH>` merge,
+  or one already on the branch (a red there pushes the merge and bounces;
+  build then merges unconditionally and runs its baseline check on that same tree, so the
+  failure is diagnosed rather than rediscovered), and puts a **Proof of work** block in the PR
+  body — head and evaluated SHAs, verify and audit results, per-criterion evidence, the
+  post-merge result — copied from the reports so the human merging reads one place. Ship still
+  never fixes, re-verifies, or re-audits: a red there is a bounce.
+
+These were adopted from a survey of public agentic loops (red-green discipline, session-start
+baseline checks, and merge gates pinned to the head commit are common to the more mature ones);
+the tracking issues hold the sources.
+
 ## Manual ↔ scheduled (zero rewrite)
 
 Every stage runs the same loop, and both modes run the **identical** lane prompt body — it doesn't

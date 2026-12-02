@@ -32,7 +32,8 @@ spawn it.
   Apply the README staleness rule: merge `origin/<DEFAULT_BRANCH>` only if its changes overlap the
   branch's touched paths; a conflicted merge is an immediate **BOUNCE → build** naming the conflicting
   paths (verify never resolves conflicts). A merge adds commits and thus invalidates any prior green
-  report — that re-validation is intended.
+  report — that re-validation is intended. Push a clean merge before you run anything, so the
+  SHA your report records exists on `origin`.
   - **No-branch fallback** (built outside the pipeline, already on `<DEFAULT_BRANCH>`): validate on
     `<DEFAULT_BRANCH>`; identify the introducing commits (`git log -S`/`--grep`, or the files the
     issue names) and name them in your report so audit can isolate the same diff. Any new test then
@@ -78,16 +79,59 @@ spawn it.
     unrelated dump. Back the file up before any `<MIGRATE_DOWN_CMD>`/`<MIGRATE_UP_CMD>` cycle,
     restore it afterwards, and confirm the resulting diff contains **only** this issue's intended
     schema change before you judge drift either way.
+- **Check build's Red-green ledger** (in its ADVANCE comment) against `## Acceptance criteria` —
+  a test that was never seen failing is not evidence that the change works:
+  - Every criterion that adds or changes behavior needs a row naming its test, a recorded red
+    that fails for the right reason (the assertion on the missing behavior — not an import error
+    or a missing fixture), and the green. A stated exemption (behavior-preserving refactor,
+    docs/config-only, not forceable by an automated test) is acceptable when it is true of the
+    diff; an exemption the diff contradicts is a BOUNCE.
+  - **Re-prove at least one red yourself**, and any row whose recorded red looks unconvincing:
+    by **revert-run-restore** in the worktree — take the implementation back to its pre-change
+    state with the test left in place, run the named test, confirm it fails on its assertion,
+    then restore. Precondition: `git status --porcelain -- <impl files>` is empty — **no**
+    uncommitted change to those files, whoever made it (an uncommitted edit you did not create
+    is never discarded, per README tree hygiene: skip the re-proof for that row and say so).
+    Revert files that existed before the change by reverse-applying their diff
+    (`git diff $(git merge-base HEAD origin/<DEFAULT_BRANCH>)..HEAD -- <pre-existing impl files> | git apply -R`);
+    files the change **created** are left out of that command — reverse-applying would delete
+    them, and the test would then fail on an import — and are instead edited down to a stub
+    that loads and returns a neutral value. Restore with `git checkout HEAD -- <impl files>`
+    and confirm `git status --porcelain -- <impl files>` is empty again. This is validation, not a fix — nothing from it is committed. A test
+    that stays green without the implementation is a **BOUNCE → build** (failure class: test
+    does not exercise the change).
+  - A ledger that exists but omits a behavior-changing criterion with no exemption → **BOUNCE →
+    build** (failure class: missing red evidence).
+  - **A behavior-changing criterion with no test at all and no stated exemption is a BOUNCE →
+    build**, ledger or no ledger — except on the no-branch fallback, where build has no branch
+    to add it to: there verify writes the missing test itself and flags it for ship, as above.
+  - **No ledger at all** is grandfathered only when the item provably predates the rule or
+    never passed through build: there is **no build ADVANCE comment** (built outside the
+    pipeline), or build's newest ADVANCE comment has **neither** a baseline section **nor** a
+    ledger (written under the old prompt). Then do not bounce for the missing section:
+    establish the red yourself for each criterion's test by revert-run-restore, record the
+    results in your report, and bounce only for a test that fails to go red. On this path you
+    state the exemptions yourself — a criterion that is a behavior-preserving refactor,
+    docs/config-only, or not forceable by an automated test (and walked in your real run
+    instead) is recorded as exempt with the reason, not bounced for lacking a test. A build ADVANCE
+    that carries a baseline section but no ledger was written under this rule and skipped it →
+    **BOUNCE → build** (failure class: missing red evidence). The no-branch fallback (code already on `<DEFAULT_BRANCH>`) cannot
+    revert shipped code in place — record "red not demonstrable, change already merged" per
+    criterion instead.
 - **Check the diff against the issue body's `## Implementation plan`** — the reviewed plan is the
   spec; an unexplained deviation (files touched outside the plan with no ADVANCE-comment
   rationale) is a BOUNCE.
 
 ### 3. EMIT exactly one outcome
 - **ADVANCE** — full suite + all mandated gates green **and** every AC exercised through the real run.
-  Swap `stage:verify` → `stage:audit`, remove `sdlc:wip`. Comment the **verify report**: suites run
+  Swap `stage:verify` → `stage:audit`, remove `sdlc:wip`. Comment the **verify report**: the
+  **branch HEAD SHA the results are for** (`git rev-parse origin/<branch>` after everything you
+  pushed, merge and specs included — ship checks later commits against it), suites run
   and results, the per-AC coverage ledger (which ACs were walked and how — unit vs end-to-end),
+  the red-green check (which reds you re-proved, which you took from build's ledger),
   evidence, and what audit should aim its security/invariant pass at.
-- **BOUNCE → `stage:build`** — any test red, any AC unmet, any invariant violated, or a regression.
+- **BOUNCE → `stage:build`** — any test red, any AC unmet, any invariant violated, a regression,
+  or a red-green failure (missing red evidence, or a test that passes without the implementation).
   Swap `stage:verify` → `stage:build`, remove `sdlc:wip`, comment the **specific** failure (test name
   + output, or the AC with observed-vs-expected). Build fixes on the same branch (idempotent continue).
   Apply the README **bounce cap**: two prior verify→build bounces on this issue for the same failure
@@ -112,6 +156,11 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   keeps the stage boundary clean and the fix on build's accountable branch.
 - **A real run is mandatory, not optional.** Green tests without walking the ACs in the running
   software is a half-done verify; behavior bugs hide where unit tests don't look.
+- **Green is only evidence if it was red first.** Verify checks build's Red-green ledger and
+  re-proves at least one red by reverting the implementation in the worktree and restoring it.
+  Items that provably predate the rule or never passed through build (no build ADVANCE, or one
+  with neither baseline nor ledger) are not bounced for the missing section — verify establishes
+  the red itself. A build ADVANCE with a baseline but no ledger is a bounce.
 - **Prior work is re-checked, not trusted.** An existing report — green or not, current HEAD or
   not — is re-run, never skipped on (README WORK); a human's rewind comment says where to look
   first. Evidence that the work already shipped (merged PR) → PARK with the evidence for a human to

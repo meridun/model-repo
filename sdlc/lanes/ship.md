@@ -19,15 +19,59 @@ Per the README universal loop — lane `stage:ship`, idle reply `SHIP: idle`.
 
 ### 2. WORK
 Prior work first: a PR for this branch already open with the docs fan-out done is checked, not
-trusted — confirm the fan-out against the diff (README WORK) and fix any gap, then **ADVANCE**.
+trusted — confirm the fan-out against the diff (README WORK), run the evidence-at-HEAD gate below
+against the PR's current head, merge `origin/<DEFAULT_BRANCH>` and apply the post-merge check
+by its own trigger, bring the PR body's Proof of work block up to date, and fix any
+gap, then **ADVANCE**.
 A PR for this branch already **merged** with the issue still open → PARK with the merge evidence for a
 human to close (a close cascades to dependents through the dependency edges; intake's close sweep posts the bookkeeping).
 Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branch
 (`<type>/<issue#>-<slug>`):
 
+- **Evidence-at-HEAD gate — before you change the branch.** The PR must not carry code that
+  verify and audit never saw. `git fetch origin`, then read the HEAD SHA each of the verify and
+  audit reports says it evaluated and list the branch's own commits, with the paths each
+  touched, since the audited one and between the two reports:
+  `git log --name-only <audit-sha>..origin/<branch> --not origin/<DEFAULT_BRANCH>` and
+  `git log --name-only <verify-sha>..<audit-sha> --not origin/<DEFAULT_BRANCH>`. Merge commits
+  are deliberately included: a conflict resolution inside a merge is code too. For each merge
+  commit read `git show --remerge-diff <sha>` (git 2.36+) — it re-performs the merge and prints
+  only where the committed result differs from git's own automatic merge, i.e. hand resolution,
+  including a conflict settled by taking one side. Empty → a clean merge that only brought in
+  `<DEFAULT_BRANCH>`; it adds nothing to review here (the post-merge check below covers what it
+  brought in). A hunk in a non-doc path → un-reviewed code. Do not use `git show --cc` or the
+  file list for this: both flag cleanly merged files and can miss a take-one-side resolution.
+  On a git too old for `--remerge-diff`, treat any merge commit after the audited SHA that
+  touched a non-doc path as un-reviewed.
+  - None, or only commits confined to `<DOCS_SINKS>` paths (an earlier ship pass's fan-out) or
+    merges with no hand-resolved non-doc hunk → the evidence covers the code; proceed.
+  - Any commit touching a non-doc path after the audited SHA — or between the verified SHA and
+    the audited one — is un-reviewed code: **BOUNCE → build**, naming the commits. Build's
+    idempotent pass re-advances it, and verify and audit re-run on the real HEAD; ship never
+    re-verifies or re-audits in their place.
+  - A report that names no SHA (written before this rule): fall back to dates — a non-doc commit
+    that reached the branch after that report's comment timestamp is the same bounce (judge by
+    push time where the code host shows it — on GitHub that is the PR timeline, so only once a
+    PR exists — since a commit date can predate its push; commit date otherwise); none →
+    proceed, and say "reports predate SHA recording; checked by date" in the proof block.
+  - The no-branch fallback has no feat branch to check — skip this gate and say so.
 - **Merge `origin/<DEFAULT_BRANCH>` unconditionally** — ship is the exception to the staleness rule's
   overlap check, because the PR must be mergeable. Docs-only conflicts you may resolve yourself; any
   code conflict is a **BOUNCE → build** naming the conflicting paths.
+- **Post-merge check — the reports describe the branch, the PR ships the merge.** After the
+  merge step, if the tree you are about to ship differs from the audited one outside
+  `<DOCS_SINKS>` — `git diff --name-only <audit-sha>..HEAD` lists a non-doc path — run
+  `<FULL_SUITE_CMD>` and `<LINT_CMD>` on it before opening the PR. The gate above already
+  ruled out un-reviewed branch code, so any such path came in through a merge of
+  `<DEFAULT_BRANCH>` — yours just now, or one already on the branch that no suite has run on —
+  which is why the trigger is the audited SHA and not whether your own merge was a no-op. No
+  audited SHA to diff against (pre-rule report) → run the check. Red → **push the merge commit**, then
+  **BOUNCE → build** with the failing test names and output, stating that the red is from the
+  post-merge check: build then works on the same merged tree, and its baseline check sorts a
+  broken `<DEFAULT_BRANCH>` from a real interaction between this change and what landed. Never
+  leave an unpushed merge in the worktree. This is the only place ship runs
+  tests, and it runs them once per pass — it does not diagnose or fix. A tree that matches the
+  audited one outside the docs skips the run.
 
 > **No-branch fallback** (item built outside the pipeline, already merged to `<DEFAULT_BRANCH>`): ship
 > cuts a **fresh branch off `<DEFAULT_BRANCH>`** carrying only the still-missing artifacts — the docs
@@ -51,8 +95,20 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
 - **Commit the docs to the same feat branch** — code and its docs ship together in one PR.
 - **Open the PR** (`pr-open`) `<type>/<issue#>-<slug>` → `<DEFAULT_BRANCH>`. Body: what shipped,
   the binding's close-on-merge link (`Closes #<issue>` on GitHub; the work-item association on
-  ADO), and links to the verify + audit report comments. End the PR body with any attribution
-  your repo policy requires.
+  ADO), and a **Proof of work** block so the human merging does not have to reassemble the
+  evidence from the issue thread. End the PR body with any attribution your repo policy requires.
+  The block is **copied from the reports, never restated from memory**; a field with nothing
+  behind it says "none recorded" rather than being filled in:
+  - **Head:** the branch HEAD SHA after your docs commit (the PR's head), and the SHAs verify and audit evaluated (or "checked by date").
+  - **Verify:** suite and lint-gate results, any `<KNOWN_ENV_LIMITS>` substitution in its declared
+    wording, link to the report comment.
+  - **Audit:** verdict, count of advisory findings, link to the report comment.
+  - **Acceptance criteria:** one row per criterion — how it was evidenced (test name or smoke
+    step, unit vs end-to-end, from verify's coverage ledger) and its red-green status (from
+    build's ledger or verify's re-proof).
+  - **Post-merge check:** the result on the merged tree, or "skipped — tree matches the
+    audited one outside the docs".
+  - **Since the reports:** what ship itself added (the docs commits, the merge).
 
 ### 3. EMIT exactly one outcome
 - **ADVANCE (terminal)** — docs fanned out and the PR is open. Remove `stage:ship` and `sdlc:wip`.
@@ -61,7 +117,8 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
   "blocker landed" bookkeeping on a later pass. Ship does **not** force-close before merge — the code isn't on
   `<DEFAULT_BRANCH>` yet, so closing early would lie.
 - **BOUNCE → `stage:build`** — a real code problem surfaces at the last look (something verify/audit
-  missed, or a code merge conflict). Swap `stage:ship` → `stage:build`, remove `sdlc:wip`, comment the
+  missed, a code merge conflict, code committed after the audited SHA, or a red post-merge
+  check). Swap `stage:ship` → `stage:build`, remove `sdlc:wip`, comment the
   specific issue. Rare — the earlier gates should have caught code.
 - **PARK** — needs a human: the fan-out exposes a docs/behavior contradiction a human must reconcile,
   or merge policy needs a human decision. Add `sdlc:needs-human`, remove `sdlc:wip`, comment specifics.
@@ -79,6 +136,9 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   only when earned.
 - **A shipped doc is 100% true.** Write for what *actually shipped*, not what was planned — if they
   diverge, the code wins.
+- **The PR ships only what was evidenced.** Code committed after the audited SHA bounces to
+  build; a tree that differs from the audited one outside the docs gets one full-suite run; and the PR
+  body's Proof of work block carries the evidence, copied from the reports, to the human merging.
 - **The merge closes the issue, not ship.** Ship opens the PR; the human (or CI) merges; `Closes #`
   does the rest. Modelling merge as human-gated mirrors the `stage:queued` throttle on the other end.
 - Ship reuses build's `feat/<issue>` branch (commits docs there), opens the one PR, and is the only

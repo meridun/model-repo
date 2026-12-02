@@ -67,7 +67,8 @@ Apply the `security-executor` role's checklist **inline**, adversarially (see
 
 ### 3. EMIT exactly one outcome
 - **ADVANCE** — no blocking findings (clean, or only advisory notes). Swap `stage:audit` →
-  `stage:ship`, remove `sdlc:wip`. Comment the **audit report**: what was reviewed, findings with
+  `stage:ship`, remove `sdlc:wip`. Comment the **audit report**: what was reviewed — including the
+  **branch HEAD SHA the diff was taken at** (ship checks later commits against it) — findings with
   severity, and anything ship should carry into the docs fan-out (e.g. a security-relevant rule).
 - **BOUNCE → `stage:build`** — a blocking, fixable defect: a missing authz check, unvalidated input, an
   injection surface, a single-actor assumption, an invariant violation. Swap `stage:audit` →
