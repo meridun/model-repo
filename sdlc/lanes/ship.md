@@ -46,8 +46,8 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
   - None, or only commits confined to `<DOCS_SINKS>` paths (an earlier ship pass's fan-out) or
     merges with no hand-resolved non-doc hunk → the evidence covers the code; proceed.
   - Any commit touching a non-doc path after the audited SHA — or between the verified SHA and
-    the audited one — is un-reviewed code: **BOUNCE → build**, naming the commits. Build's
-    idempotent pass re-advances it, and verify and audit re-run on the real HEAD; ship never
+    the audited one — is un-reviewed code: **BOUNCE → build**, naming the commits. Build
+    accounts for them and re-advances (or PARKs commits the plan does not explain), and verify and audit re-run on the real HEAD; ship never
     re-verifies or re-audits in their place.
   - A report that names no SHA (written before this rule): fall back to dates — a non-doc commit
     that reached the branch after that report's comment timestamp is the same bounce (judge by

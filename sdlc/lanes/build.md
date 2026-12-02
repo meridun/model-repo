@@ -37,8 +37,18 @@ Decide the sub-case first (idempotency — schedulers fire on a clock, not on ne
   however green it looks: the bounce comment names what is wrong, and that is the work. Never
   take the skip above, and never copy forward a ledger row the bounce disputes — a bounce for
   "missing red evidence" or "test passes without the implementation" means re-prove that row,
-  and tighten or replace the test if it stays green. Continue on the branch as in the
-  incomplete-branch case below.
+  and tighten or replace the test if it stays green. Rows the bounce does not dispute, whose
+  tests are unchanged, may be copied forward as in the skip case. Continue on the branch as in
+  the incomplete-branch case below.
+  One bounce names no defect: ship's "code committed after the audited SHA". There the work is
+  to account for those commits, not to fix them — read each against the plan and the
+  acceptance criteria. Within the plan → make sure tests cover them, add or update their
+  ledger rows (re-proving the red), and ADVANCE so verify and audit see the real HEAD. Not
+  explained by the plan → **PARK** naming the commits: whoever pushed them made a call a human
+  must confirm. A human reply after that PARK that accepts the commits settles it: on the next
+  pass cite the reply as the deviation rationale in your ADVANCE and proceed as within the
+  plan — do not PARK again for the same commits. A reply that rejects them means the human
+  removes them or rewinds the item. Never revert or rewrite commits you did not author.
 - **Bounced here by ship's post-merge check** (a ship bounce comment says the full suite went red
   on the merged tree, and it is newer than your last ADVANCE — this still holds after a round
   trip through `stage:queued` or a PARK, so read the outcome history, not just the last
@@ -178,7 +188,8 @@ usually sound; most build failures are implementation or readiness, not "the des
   surfaced. Swap `stage:build` → `stage:intake`, remove `sdlc:wip`, comment the specific gap so
   intake can run the debate.
 - **PARK** — needs a human **decision** before code can proceed: a destructive/irreversible migration
-  needing sign-off, behavior the design genuinely left ambiguous, or a missing secret/credential. Add
+  needing sign-off, behavior the design genuinely left ambiguous, a missing secret/credential, or
+  commits on the branch after the audited SHA that the plan does not explain. Add
   `sdlc:needs-human`, remove `sdlc:wip`, comment the specific blocker. Lane stays `stage:build`.
 - **CONTINUE** *(not a lane change)* — you made real progress but couldn't finish this pass, and it's
   resumable with no decision owed. Push what you have, **leave the item in `stage:build`**, remove
