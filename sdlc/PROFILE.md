@@ -44,6 +44,8 @@ Optional — an unbound key means the lane step it gates is **skipped, not impro
 | `SCHEMA_DUMP` | | with `MIGRATIONS_DIR`: the committed schema dump the migration tool regenerates |
 | `DOCS_ROOT` | `docs/` | docs-tiers skill: root of the L3 documentation tree |
 | `DOC_DOMAINS` | `Development_*` (plus the hubs `Overview.md`, `Architecture.md`, `Documentation.md`) | docs-tiers skill: thematic domain prefixes |
+| `SDLC_DOCS` | `docs/` | directory or URL prefix holding the framework's reference docs (`Development_Sdlc*.md`, `Development_AgenticSDLC.md`), joined as `<SDLC_DOCS>/<file>`; a fork binds its local copy or upstream's URL. Unbound → the doc pointers in the core and bindings are skipped |
+| `DOCS_SKILL` | `proj-doc-tiers` | name of the installed docs-tiers skill whose naming/sizing/placement rules ship applies inline in its docs fan-out (per that skill's `SKILL.md`). Unbound → that clause is skipped |
 | `LESSONS_DIR` | `docs/lessons/` | the lessons store: one file per issue, `<LESSONS_DIR>/<issue#>.md`, with the fields **Issue, Paths, Failure class, Lesson** (full format in `lanes/ship.md`). Ship writes an entry when the item bounced or parked on its way through; design reads the entries whose Paths overlap its touched paths. Unbound → both steps are skipped |
 | `TOKEN_TOOL` | `vtk`, transparent-wrapper mode — never prefix it (see `docs/Development_TokenTools.md`); commands run unwrapped where it is absent | shell-output compactor and its mode (explicit-prefix / transparent-wrapper — see `.github/agents/sdlc-worker.agent.md`) |
 
@@ -74,7 +76,3 @@ List each with why. Undeclared divergence is drift; declared divergence is legit
 - `lanes/verify.md` and `lanes/audit.md` each carry one added paragraph telling the worker to apply
   the `verifier` / `security-executor` role stance inline (never spawn it). Why: this repo ships
   those role agents (`docs/Development_ModelRouting.md`); the stance is the lane's quality bar.
-- `lanes/ship.md` names the `proj-doc-tiers` skill (upstream: `documentation-tiers`). Why: skill
-  prefix convention of this repo.
-- Doc pointers in the core and binding files point at `docs/Development_*` and `.github/` paths
-  instead of upstream's `docs/*.md` / `agents/` / `skills/`. Why: this repo's doc-tier layout.

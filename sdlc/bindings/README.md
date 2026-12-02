@@ -21,7 +21,7 @@ core changes.
    `ready → shipping → complete`.
 3. **Marker substrate** — what carries `stage:<name>`, `sdlc:wip`, `sdlc:needs-human`,
    `sdlc:hold`, and the priority order. Names are canonical; the substrate is the binding's.
-4. **Lock-substrate class** (`docs/Development_SdlcComposability.md` VP1) — append-only server-timestamped record
+4. **Lock-substrate class** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1) — append-only server-timestamped record
    (needs a claim-verify ritual and a named settled/live boundary event) or compare-and-swap (one
    conditional write). Plus how a lock's **age and owner are proven server-side** for the reaper.
 5. **Evidence locations** — where each canonical artifact section (`## Requirements`,

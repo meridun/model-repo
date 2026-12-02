@@ -35,9 +35,10 @@ ritual). The contract every binding must fill is [`bindings/README.md`](bindings
 
 `stage:intake` → `stage:design` → `stage:queued` → `stage:build` → `stage:verify` →
 `stage:audit` → `stage:ship` → *(PR merged, closed)* — the canonical spine's collapsed-tail form
-(see `docs/Development_SdlcComposability.md`: ship opens the PR, the human merge **is** the `ready` gate, and
-`shipping → complete` collapse into merge-and-close). A binding with an explicit tail
-(`ready → shipping → complete`) declares it in its `BINDING.md`; the lane prompts are unchanged.
+(see `<SDLC_DOCS>/Development_SdlcComposability.md`: ship opens the PR, the human merge **is**
+the `ready` gate, and `shipping → complete` collapse into merge-and-close). A binding with an
+explicit tail (`ready → shipping → complete`) declares it in its `BINDING.md`; the lane prompts
+are unchanged.
 
 `stage:<name>` is the **stage marker** — canonical vocabulary in every binding (a label, a tag, a
 field: the binding decides the substrate, never the name). Likewise the three **control markers**:
@@ -96,9 +97,9 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    superseded if the binding records one, and go pick the next eligible item. Do **not** re-derive
    the pick rule by eyeball where the binding's core offers `next <lane>` (the eyeballed mis-claim
    is a known failure class — lesson of #640). How ownership is proven is the binding's
-   **lock-substrate contract** (`docs/Development_SdlcComposability.md` VP1): an append-only server-timestamped
-   record needs the binding's claim-verify ritual; a compare-and-swap write collapses it to one
-   conditional write. Either way, the boundary between "settled" and "live" claims is a
+   **lock-substrate contract** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1): an
+   append-only server-timestamped record needs the binding's claim-verify ritual; a
+   compare-and-swap write collapses it to one conditional write. Either way, the boundary between "settled" and "live" claims is a
    machine-visible event the binding names (every outcome EMIT releases the lock, and a reaper
    strip correctly invalidates earlier claims).
 

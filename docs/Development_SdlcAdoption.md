@@ -10,7 +10,9 @@ picked not edited), **profile** (the one file you fill) — see [`sdlc/README.md
   `lanes/`, `dispatch.md`, `focus.md`), the bindings (`bindings/*`), the profile template (`PROFILE.md`), and
   the tracker-neutral tools (`tools/`). Keep the path — the gh-issue CLI resolves your repo root
   as three directories above itself, and every pointer in this guide assumes `sdlc/` at the root.
-  You may delete the `bindings/<name>/` directories you don't bind.
+  You may delete the `bindings/<name>/` directories you don't bind. Doc pointers inside `sdlc/`
+  resolve through the `SDLC_DOCS` key and the docs skill through `DOCS_SKILL`, so no file in the
+  tree needs an edit beyond `PROFILE.md`.
 - `.github/agents/sdlc-worker.agent.md` → your harness's agent dir, with the matching frontmatter from that file:
   - Claude Code: `.claude/agents/<WORKER_AGENT>.md`
   - GitHub Copilot: `.github/agents/<WORKER_AGENT>.agent.md`
@@ -38,7 +40,8 @@ Two Claude Code notes:
 
 - *(optional)* `.github/skills/proj-doc-tiers/` → your harness's skill dir (Claude Code:
   `.claude/skills/proj-doc-tiers/`). Copy it if the ship stage's docs fan-out should follow the
-  hub-and-spoke tier discipline; skip it if your docs are a flat README.
+  hub-and-spoke tier discipline, and bind `DOCS_SKILL` to its name; skip it (and leave
+  `DOCS_SKILL` unbound) if your docs are a flat README.
 
 ## 2. Pick the binding
 
@@ -90,6 +93,8 @@ Optional keys — an unbound key means the lane step it gates is **skipped, not 
 | `SCHEMA_DUMP` | *(with `MIGRATIONS_DIR`)* the committed schema dump the migration tool regenerates; must travel in the same diff as the migration | `db/schema.sql` |
 | `DOCS_ROOT` | *(docs-tiers skill)* root of the L3 documentation tree | `docs/` |
 | `DOC_DOMAINS` | *(docs-tiers skill)* thematic domain prefixes files route into | `Architecture_*, Testing_*, UserGuide_*` |
+| `SDLC_DOCS` | directory or URL prefix holding the framework's reference docs (`Development_Sdlc*.md`, `Development_AgenticSDLC.md`); every doc pointer inside `sdlc/` is written `<SDLC_DOCS>/<file>`. Bind your local copy or upstream's URL; leave unbound to skip those pointers | `docs/` · `https://github.com/meridun/model-repo/blob/main/docs` |
+| `DOCS_SKILL` | *(ship)* name of the installed docs-tiers skill whose naming/sizing/placement rules the docs fan-out applies inline; leave unbound to skip that clause | `acme-doc-tiers` |
 | `LESSONS_DIR` | *(ship writes, design reads)* lessons store, one file per issue that bounced or parked on its way through (`<LESSONS_DIR>/<issue#>.md`: Issue, Paths, Failure class, Lesson — format in `sdlc/lanes/ship.md`); design applies or rejects the entries overlapping its touched paths in the plan's **Lessons** line. Leave unbound for no behavior change; binding it also makes ship's evidence gate treat the directory as docs, so bind a docs-only directory (never one that holds executable code) | `docs/lessons/` |
 | `TOKEN_TOOL` | shell-output compactor — either an explicit prefix on every command, or a transparent shell wrapper (see `.github/agents/sdlc-worker.agent.md` for the two binding modes) | `tok` |
 
