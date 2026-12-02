@@ -17,6 +17,10 @@
  *      `## Caveman mode` section of copilot-instructions.md is the source of
  *      truth; the `UserPromptSubmit` hook in `.claude/settings.json` must carry
  *      the same paragraph verbatim (whitespace-normalised).
+ *   5. CRLF or mixed line endings committed to the index (`git ls-files --eol`
+ *      reports `i/crlf` or `i/mixed`). Checkouts are LF via .gitattributes; a
+ *      committed CRLF file would make every checkout's bytes machine-dependent.
+ *      Skipped (with a note) outside a git checkout.
  *
  * Intentionally dumb: line counts + a reference regex, no markdown parsing.
  *
@@ -24,6 +28,7 @@
  *   node scripts/check-meta-drift.mjs   # exit 1 if any drift is detected
  */
 
+import { execFileSync } from 'child_process';
 import { promises as fs } from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -104,6 +109,29 @@ export function cavemanHookMatchesL1(l1Text, settingsJson) {
     return false;
   }
   return normalizeWs(section).includes(normalizeWs(rule));
+}
+
+// Index EOL states that mean a CRLF (or mixed) file was committed.
+const BAD_INDEX_EOL = new Set(['i/crlf', 'i/mixed']);
+
+/**
+ * Paths whose committed (index) content has CRLF or mixed line endings, parsed from
+ * `git ls-files --eol -z` output: NUL-separated records of `<i/..> <w/..> <attr/..>`,
+ * a TAB, then the path.
+ */
+export function findIndexEolViolations(lsFilesEolZ) {
+  const violations = [];
+  for (const record of (lsFilesEolZ ?? '').split('\0')) {
+    const tab = record.indexOf('\t');
+    if (tab === -1) {
+      continue; // empty trailing record or unparsable line
+    }
+    const indexEol = record.slice(0, tab).trim().split(/\s+/)[0];
+    if (BAD_INDEX_EOL.has(indexEol)) {
+      violations.push(record.slice(tab + 1));
+    }
+  }
+  return violations;
 }
 
 async function readDirEntries(dir) {
@@ -214,6 +242,25 @@ async function main() {
     }
   } catch {
     // Either file absent or unparsable — nothing to compare.
+  }
+
+  // Rule 5: no CRLF or mixed line endings committed to the index.
+  let lsFilesEol = null;
+  try {
+    lsFilesEol = execFileSync('git', ['ls-files', '--eol', '-z'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      maxBuffer: 64 * 1024 * 1024,
+    });
+  } catch {
+    console.error('Rule 5 (index line endings) skipped: `git ls-files --eol` unavailable here.');
+  }
+  for (const file of lsFilesEol === null ? [] : findIndexEolViolations(lsFilesEol)) {
+    errors.push(
+      `${file}: committed with CRLF or mixed line endings. Convert it to LF and run ` +
+        '`git add --renormalize .` (the repo .gitattributes pins eol=lf).',
+    );
   }
 
   if (errors.length > 0) {
