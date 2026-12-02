@@ -281,13 +281,20 @@ body, Feature description, PBI description) is the binding's `read` / `write-sec
 
 An unresolved ambiguity is never carried forward as prose. Its author writes one canonical
 inline marker at the point of ambiguity, so "is this section settled?" is a search for the
-literal prefix `[NEEDS CLARIFICATION:`, not a judgment each lane repeats:
+literal prefix `[NEEDS CLARIFICATION:` **in plain prose**, not a judgment each lane repeats:
 
     [NEEDS CLARIFICATION: <question> Recommended: <answer>]
 
 - **Where.** Only in `## Requirements`, `## Acceptance criteria` (written by intake) and
   `## Implementation plan` (written by design). Only the lane that owns a section writes a
   marker in it.
+- **Mention versus marker.** A marker is **open** only when it sits in plain prose. The same
+  syntax inside an inline code span or a fenced or indented code block is a
+  mention, not a marker: it never blocks ADVANCE, never causes a PARK, and is never replaced on
+  resume. So an author who means an open marker writes it in plain prose, never in backticks,
+  and anyone who cites the syntax (a requirement about markers, a spec, a quote) always puts it
+  in code. The scan is mechanical: find the literal prefix, discard hits inside code spans or
+  code blocks; what remains is open.
 - **When.** Only for a missing input with **no defensible default**. Where a reasonable default
   exists, the worker decides and the human vetoes later (at `stage:queued` for the plan, through
   intake's debate for scope). A marker is not a way to avoid deciding.

@@ -25,7 +25,9 @@
  *      itself and in `proj-doc-tiers`. Same line count as rule 3.
  *   7. The clarification-marker anchor (`[NEEDS CLARIFICATION:`) missing from
  *      sdlc/README.md (which defines it) or the intake/design lane prompts
- *      (which enforce it). A missing file counts as missing the marker.
+ *      (which enforce it), or the mention-rule anchor (`mention, not a marker`)
+ *      missing from any of the same three files. A missing file counts as
+ *      missing both anchors.
  *
  * Intentionally dumb: line counts + a reference regex, no markdown parsing.
  *
@@ -59,6 +61,10 @@ export const L1_LINE_CAP = 100;
 
 // Literal anchor of the clarification marker defined in sdlc/README.md (issue #29).
 export const CLARIFICATION_MARKER = '[NEEDS CLARIFICATION:';
+
+// Literal phrase stating the mention rule: the marker syntax inside a code span or
+// code block is a mention, not an open marker (issue #29).
+export const CLARIFICATION_MENTION_ANCHOR = 'mention, not a marker';
 
 // Core files that must define or enforce the marker (repo-relative POSIX paths).
 export const CLARIFICATION_MARKER_FILES = [
@@ -327,6 +333,12 @@ async function main() {
     errors.push(
       `${rel}: does not contain the clarification marker "${CLARIFICATION_MARKER}" ` +
         '(rule 7). The README defines it; the intake and design lanes enforce it.',
+    );
+  }
+  for (const rel of filesMissingMarker(markerEntries, CLARIFICATION_MENTION_ANCHOR)) {
+    errors.push(
+      `${rel}: does not state the clarification mention rule "${CLARIFICATION_MENTION_ANCHOR}" ` +
+        '(rule 7). The marker syntax inside code is a mention and never blocks ADVANCE.',
     );
   }
 

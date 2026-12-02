@@ -5,6 +5,7 @@ import {
   cavemanHookMatchesL1,
   CLARIFICATION_MARKER,
   CLARIFICATION_MARKER_FILES,
+  CLARIFICATION_MENTION_ANCHOR,
   exceedsLineCap,
   extractCavemanHookRule,
   extractCavemanSection,
@@ -123,4 +124,17 @@ test('the live core files carry the clarification marker', () => {
   }));
   assert.equal(entries.length, 3);
   assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MARKER), []);
+});
+
+test('CLARIFICATION_MENTION_ANCHOR is the mention-rule phrase', () => {
+  assert.equal(CLARIFICATION_MENTION_ANCHOR, 'mention, not a marker');
+});
+
+test('the live core files state the mention rule', () => {
+  const entries = CLARIFICATION_MARKER_FILES.map((p) => ({
+    path: p,
+    text: readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'),
+  }));
+  assert.equal(entries.length, 3);
+  assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MENTION_ANCHOR), []);
 });

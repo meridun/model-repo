@@ -145,7 +145,8 @@ Append two sections (`write-section`):
 
 Where a requirement or criterion hinges on a missing input with **no defensible default**, don't
 carry the ambiguity as prose: write `[NEEDS CLARIFICATION: <question> Recommended: <answer>]`
-inline at that point (README evidence anatomy, *Clarification markers*). Where a reasonable
+inline at that point (README evidence anatomy, *Clarification markers*), in plain prose, never
+in backticks; when you only quote the syntax, always put it in code. Where a reasonable
 default exists, decide it and say so; scope questions with options still get the debate framing
 in PARK below, and markers are how that PARK's open questions become durable in the sections.
 
@@ -157,7 +158,8 @@ the design worker — never write or edit those here.
 ### 3. EMIT exactly one outcome
 - **ADVANCE** — coherent, scoped, novel, requirements + AC written into the body, no open
   `[NEEDS CLARIFICATION:` marker left in `## Requirements` or `## Acceptance criteria` (scan both
-  before emitting), and no
+  before emitting; only a marker in plain prose is open: the syntax inside a code span or code
+  block is a mention, not a marker, and does not block), and no
   product/scope question open (either none existed, or a prior PARK's answer is now in-thread). If
   you are graduating an answered debate: append the one-line
   decision + issue link to `<DECISION_RECORD>` and land it on `<DEFAULT_BRANCH>` now — decisions are

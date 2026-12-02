@@ -59,7 +59,8 @@ Then pick the sub-case (idempotency — don't redo a built artifact):
   cheaply instead of rewriting — that's the done-artifact no-op. Before ADVANCE, scan
   `## Requirements`, `## Acceptance criteria` and `## Implementation plan` for an open
   `[NEEDS CLARIFICATION:` marker (README evidence anatomy, *Clarification markers*); any open
-  marker means PARK, not ADVANCE.
+  marker means PARK, not ADVANCE. Only a marker in plain prose is open: the syntax inside a code
+  span or code block is a mention, not a marker, and does not block.
 
 **Salvage sweep (cheap), before writing the plan:** check for pre-existing design or
 implementation notes — in the thread and body, on a predecessor issue linked in the body, and on
@@ -107,7 +108,8 @@ are neither. Headings:
 
   The plan may carry a `[NEEDS CLARIFICATION: <question> Recommended: <answer>]` marker only
   where a decision hinges on a missing input with **no defensible default**. Where a reasonable
-  default exists, decide it; the queued reviewer vetoes.
+  default exists, decide it; the queued reviewer vetoes. Write an open marker in plain prose,
+  never in backticks; when the plan only quotes the syntax, always put it in code.
 
 **Ordering is an edge, not a sentence.** If the plan requires another open issue to land first
 (a provider this consumes, a split-off predecessor, a migration another item owns), record it as
@@ -201,7 +203,8 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   `## Requirements` / `## Acceptance criteria` is the one exception to section ownership:
   replace only the marker span with the answer, touch nothing else in that section, and list
   each replacement in your Prior-work check. An unanswered marker stays, and the item re-PARKs
-  with the same checklist. Items already past design when the marker rule landed are not
+  with the same checklist. A mention of the syntax in code is never replaced on resume; only
+  open markers in plain prose are. Items already past design when the marker rule landed are not
   re-gated; design scans only the sections it owns or consumes.
 - **The AC snapshot fixes the spec the human approved.** The criteria copied into the ADVANCE
   comment are what the queued reviewer saw; verify bounces any later edit to them that the plan
