@@ -17,7 +17,7 @@ The **Feature** (work item id `#<n>`). Three levels, three jobs — agents respe
 | **PBI** | repo-specific block of work, effort-estimated | technical specification + implementation plan | New, Approved, Committed, On Hold, Done, Removed |
 | **Task** | actual work performed, per SDLC stage | claim record, stage working context, notes; Estimated/Remaining/Completed hours | New, In Progress, On Hold, Done, Removed |
 
-Topology (`docs/Development_SdlcComposability.md` VP2): providers and independent children build first; a consumer
+Topology (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2): providers and independent children build first; a consumer
 may start once its predecessor publishes `contract-ready` evidence (it need not wait for the
 provider's PR to ship). At `verify` every child runs its own repo's full verification; `audit`
 reconciles across children; `complete` requires all children shipped **and** Feature-level ACs

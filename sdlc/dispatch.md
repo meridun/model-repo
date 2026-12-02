@@ -23,7 +23,7 @@ runtime, not binding, and are spelled out here.
 
 > **Serial variant.** For a simpler single-worker pipeline, replace Step -1 + Step 0 with a global
 > gate — *any* `sdlc:wip` younger than 2h aborts the whole run; else reap and proceed — and run
-> lanes one at a time in pipeline order. See `docs/Development_AgenticSDLC.md`. The per-issue version below is
+> lanes one at a time in pipeline order. See `<SDLC_DOCS>/Development_AgenticSDLC.md`. The per-issue version below is
 > the default.
 
 ---

@@ -7,7 +7,7 @@ in [`../README.md`](../README.md).
 
 The **GitHub issue**. Identified by number (`#<n>`); `<issue#>` in branch and worktree names is
 that number. Single-repo topology: the issue is simultaneously the Feature and its only child —
-no hierarchy links, no routing markers, no contract-ready handshake (`docs/Development_SdlcComposability.md` VP2).
+no hierarchy links, no routing markers, no contract-ready handshake (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2).
 
 ## 2. Spine form
 
@@ -72,7 +72,7 @@ state }` — the `blocked-by:` search qualifier does **not** return results, so 
 `gh issue list --search` for this. Needs `gh` ≥ 2.86 and a `repo`-scoped token; on a failed edge
 query the cycle degrades to the label-only gate (the CLI report says `deps: edge query FAILED`)
 rather than aborting. Native edges are **per-repo**: a cross-repo blocker is `sdlc:hold` + a prose
-line. Existing prose dependencies migrate once with `sdlc deps --migrate` (`docs/Development_SdlcAdoption.md`).
+line. Existing prose dependencies migrate once with `sdlc deps --migrate` (`<SDLC_DOCS>/Development_SdlcAdoption.md`).
 
 ## 7. Code host — GitHub PRs
 

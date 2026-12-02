@@ -49,7 +49,7 @@ gh api -X POST repos/{owner}/{repo}/issues/<dependent#>/dependencies/blocked_by 
 
 Prose (`Depends on #n`) may stay as a human mirror; it is no longer authoritative. Existing prose
 migrates once with `sdlc deps --migrate` (dry run; `--apply` creates the edges —
-see `docs/Development_SdlcAdoption.md` § 4).
+see `<SDLC_DOCS>/Development_SdlcAdoption.md` § 4).
 
 ## Exactly one stage label per open issue
 

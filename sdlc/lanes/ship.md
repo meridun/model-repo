@@ -82,9 +82,9 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
 > commit verify/audit named.
 
 - **Docs fan-out — by necessity, not ritual** (a sink fires only when the change earns it). Route to
-  `<DOCS_SINKS>` — the project's documentation targets — using this discipline (when a sink is a
-  tiered reference tree and the `proj-doc-tiers` skill is installed, apply its
-  naming/sizing/placement rules inline — see `.github/skills/proj-doc-tiers/SKILL.md`):
+  `<DOCS_SINKS>` — the project's documentation targets — using this discipline (when
+  `<DOCS_SKILL>` is bound and a sink is a tiered reference tree, apply that skill's
+  naming/sizing/placement rules inline, per its `SKILL.md`):
   - **User-facing docs** (guide / README) — whenever user-visible behavior changed (new command, flag,
     output, or UI). Written in user voice, **true to what actually shipped** — if docs and code diverge,
     the code wins.
