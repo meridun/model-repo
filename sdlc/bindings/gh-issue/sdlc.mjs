@@ -119,8 +119,45 @@ export const STAGE_GRAPH = {
   ship: ['build'],
 };
 
-/** A user-facing error whose message is printed without a stack trace. */
-export class SdlcError extends Error {}
+/**
+ * A user-facing error whose message is printed without a stack trace.
+ * `next` is an optional one-line remediation for an agent reader, carried
+ * beside the message (never inside it: report commands embed `err.message`
+ * in their stdout, so the message text is a contract).
+ */
+export class SdlcError extends Error {
+  constructor(message, { next } = {}) {
+    super(message);
+    this.next = typeof next === 'string' && next ? next : null;
+  }
+}
+
+/** Fixed greppable token on every refusal line: `grep SDLC-REFUSAL` finds them all. */
+export const REFUSAL_TAG = 'SDLC-REFUSAL';
+
+/** Remediation for refusals that carry no specific `next` (usage errors, mostly). */
+export const DEFAULT_NEXT =
+  'fix the invocation per the message above (`sdlc --help` lists usage) and re-run; never hand-edit labels or comments to work around a refusal.';
+
+/**
+ * Render an SdlcError as the top-level handler's stderr lines. Pure. The first
+ * message line is tagged; further message lines (e.g. USAGE) follow verbatim;
+ * the last line is the tagged `next:` remediation.
+ * @param {SdlcError} err
+ * @returns {string[]}
+ */
+export function formatRefusal(err) {
+  const [first = '', ...rest] = String(err?.message ?? '').split('\n');
+  return [
+    `sdlc: ${REFUSAL_TAG} ${first}`,
+    ...rest,
+    `sdlc: ${REFUSAL_TAG} next: ${err?.next ?? DEFAULT_NEXT}`,
+  ];
+}
+
+const NEXT_PICK_LISTED = 're-run with one of the listed values.';
+const NEXT_CORRUPT_STAGE =
+  "corrupt pipeline state: stop and report it; the dispatcher's stage repair owns stage labels, so do not hand-edit them.";
 
 export function isValidStage(stage) {
   return Object.prototype.hasOwnProperty.call(STAGE_GRAPH, stage);
@@ -138,14 +175,14 @@ export function isValidTransition(from, to) {
 export function currentStage(labelNames) {
   const stageLabels = (labelNames ?? []).filter((n) => n.startsWith('stage:'));
   if (stageLabels.length === 0) {
-    throw new SdlcError('issue has no stage:* label — not in the pipeline');
+    throw new SdlcError('issue has no stage:* label — not in the pipeline', { next: NEXT_CORRUPT_STAGE });
   }
   if (stageLabels.length > 1) {
-    throw new SdlcError(`issue has multiple stage labels: ${stageLabels.join(', ')}`);
+    throw new SdlcError(`issue has multiple stage labels: ${stageLabels.join(', ')}`, { next: NEXT_CORRUPT_STAGE });
   }
   const stage = stageLabels[0].slice('stage:'.length);
   if (!isValidStage(stage)) {
-    throw new SdlcError(`unknown stage label "${stageLabels[0]}"`);
+    throw new SdlcError(`unknown stage label "${stageLabels[0]}"`, { next: NEXT_CORRUPT_STAGE });
   }
   return stage;
 }
@@ -158,15 +195,20 @@ export function currentStage(labelNames) {
 export function planAdvance(labelNames, toStage) {
   const from = currentStage(labelNames);
   if (!isValidStage(toStage)) {
-    throw new SdlcError(`unknown target stage "${toStage}" (valid: ${STAGES.join(', ')})`);
+    throw new SdlcError(`unknown target stage "${toStage}" (valid: ${STAGES.join(', ')})`, { next: NEXT_PICK_LISTED });
   }
   if (from === toStage) {
-    throw new SdlcError(`already at stage:${toStage} — nothing to do`);
+    throw new SdlcError(`already at stage:${toStage} — nothing to do`, {
+      next: 'nothing to do; do not re-emit. Check the issue with `sdlc context <issue>`.',
+    });
   }
   if (!isValidTransition(from, toStage)) {
     const legal = (STAGE_GRAPH[from] ?? []).map((s) => `stage:${s}`).join(', ') || 'none';
     throw new SdlcError(
       `illegal transition stage:${from} → stage:${toStage} (legal from ${from}: ${legal})`,
+      {
+        next: 'choose a legal target from the list above, or PARK if none fits; never hand-edit stage labels.',
+      },
     );
   }
   const removeLabels = [`stage:${from}`];
@@ -302,7 +344,7 @@ export const EMIT_OUTCOMES = ['ADVANCE', 'BOUNCE', 'PARK', 'CONTINUE', 'CLOSE'];
  */
 export function planEmit(labelNames, outcome, toStage) {
   if (!EMIT_OUTCOMES.includes(outcome)) {
-    throw new SdlcError(`unknown outcome "${outcome}" (valid: ${EMIT_OUTCOMES.join(', ')})`);
+    throw new SdlcError(`unknown outcome "${outcome}" (valid: ${EMIT_OUTCOMES.join(', ')})`, { next: NEXT_PICK_LISTED });
   }
   const labels = labelNames ?? [];
   const wipRemove = labels.includes(WIP_LABEL) ? [WIP_LABEL] : [];
@@ -312,7 +354,9 @@ export function planEmit(labelNames, outcome, toStage) {
         // Terminal ADVANCE: PR is open; the merge closes the issue.
         return { removeLabels: ['stage:ship', ...wipRemove], addLabels: [], close: false };
       }
-      throw new SdlcError(`${outcome} requires a target stage: sdlc emit <issue> <run-id> ${outcome} --to <stage>`);
+      throw new SdlcError(`${outcome} requires a target stage: sdlc emit <issue> <run-id> ${outcome} --to <stage>`, {
+        next: 're-run with --to <stage>.',
+      });
     }
     const plan = planAdvance(labels, toStage);
     return { removeLabels: plan.removeLabels, addLabels: plan.addLabels, close: false };
@@ -1453,7 +1497,11 @@ function fetchIssueGraph(gh, states, { stopWhen = null, maxPages = 20, withBody 
     if (after) args.push('-f', `after=${after}`);
     const data = JSON.parse(gh(args));
     const conn = data?.data?.repository?.issues;
-    if (!conn) throw new SdlcError(`dependency query returned no repository.issues (${JSON.stringify(data?.errors ?? data).slice(0, 200)})`);
+    if (!conn) {
+      throw new SdlcError(`dependency query returned no repository.issues (${JSON.stringify(data?.errors ?? data).slice(0, 200)})`, {
+        next: "retry; if it persists, check `gh` >= 2.86 and the token's repo scope.",
+      });
+    }
     let stop = false;
     for (const n of conn.nodes ?? []) {
       const issue = {
@@ -1578,7 +1626,7 @@ function cmdClaimNext(args, nextIdx, { gh, git, log }) {
     throw new SdlcError('claim --next requires a run-id: sdlc claim --next <lane> <run-id>');
   }
   if (!WORKER_LANES.includes(lane)) {
-    throw new SdlcError(`unknown lane "${lane}" (valid: ${WORKER_LANES.join(', ')})`);
+    throw new SdlcError(`unknown lane "${lane}" (valid: ${WORKER_LANES.join(', ')})`, { next: NEXT_PICK_LISTED });
   }
 
   const { lanes } = computeLanes(snapshotOpenIssuesWithDeps(gh, log));
@@ -1674,6 +1722,12 @@ function cmdEmit(args, { gh, log }) {
       verdict.reason === 'own claim not found'
         ? `emit refused: no live sdlc:claim for ${runId} on #${issue} (already settled or never claimed)`
         : `emit refused: #${issue} is owned by ${verdict.winner}, not ${runId}`,
+      {
+        next:
+          verdict.reason === 'own claim not found'
+            ? 'you hold no live claim: do not emit and do not touch labels; end the pass with no emit owed.'
+            : "another run owns this issue: do not emit and do not touch its labels or the winner's claim; move to the next item.",
+      },
     );
   }
 
@@ -2037,7 +2091,7 @@ function cmdHeal(args, { gh, log }) {
     throw new SdlcError('heal requires a lane and/or issue: sdlc heal [<lane>] [<issue>]');
   }
   if (!WORKER_LANES.includes(lane)) {
-    throw new SdlcError(`unknown lane "${lane}" (valid: ${WORKER_LANES.join(', ')})`);
+    throw new SdlcError(`unknown lane "${lane}" (valid: ${WORKER_LANES.join(', ')})`, { next: NEXT_PICK_LISTED });
   }
   const stalled = planHealLane(snapshotOpenIssues(gh, 'number,labels'), lane);
   if (stalled.length === 0) {
@@ -2944,7 +2998,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     runSdlc(process.argv.slice(2));
   } catch (err) {
     if (err instanceof SdlcError) {
-      console.error(`sdlc: ${err.message}`);
+      for (const line of formatRefusal(err)) console.error(line);
       process.exit(1);
     }
     throw err;

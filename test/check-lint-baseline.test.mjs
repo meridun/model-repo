@@ -21,7 +21,19 @@ import {
   parseArgs,
   lintRepo,
   total,
+  MAX_LISTED_RULES,
+  defaultDetailPath,
+  reportLoadFailure,
+  checkAndReport,
 } from '../sdlc/tools/check-lint-baseline.mjs';
+
+/** `n` distinct violating rules (each at 1 over a 0 baseline). */
+function manyViolations(n) {
+  const counts = {};
+  for (let i = 0; i < n; i++) counts[`rule-${String(i).padStart(2, '0')}`] = 1;
+  return counts;
+}
+const isRuleLine = (l) => /^ {2}rule-\d+: /.test(l);
 
 describe('check-lint-baseline: aggregateCounts', () => {
   it('counts error-severity messages per rule id', () => {
@@ -162,6 +174,97 @@ describe('check-lint-baseline: reportCheck / parseArgs / total', () => {
   it('total sums counts and tolerates undefined', () => {
     assert.equal(total({ a: 2, b: 3 }), 5);
     assert.equal(total(undefined), 0);
+  });
+});
+
+describe('check-lint-baseline: remediation + capped output (#31)', () => {
+  it('(h) FAIL ends with exactly one next: line naming the hint and forbidding a re-baseline', () => {
+    const hint = 'npm run lint:baseline -- --update';
+    const { code, lines } = reportCheck({ 'no-undef': 7 }, { 'no-undef': 5 }, hint);
+    assert.equal(code, 1);
+    const nextLines = lines.filter((l) => l.includes('next:'));
+    assert.equal(nextLines.length, 1);
+    assert.equal(lines.at(-1), nextLines[0]);
+    assert.ok(lines.at(-1).startsWith('lint-baseline: next: '));
+    assert.ok(lines.at(-1).includes(hint));
+    assert.match(lines.at(-1), /do not re-baseline/i);
+  });
+
+  it('(i) caps the listed rules and names the detail file', () => {
+    const { code, lines, detail } = reportCheck(manyViolations(25), {}, undefined, { detailFile: '/tmp/x.txt' });
+    assert.equal(code, 1);
+    assert.equal(MAX_LISTED_RULES, 20);
+    assert.equal(lines.filter(isRuleLine).length, 20);
+    assert.ok(lines.includes('  … and 5 more rules.'));
+    assert.ok(lines.includes('Full per-rule list: /tmp/x.txt'));
+    assert.equal(detail.length, 25);
+    assert.ok(lines.at(-1).startsWith('lint-baseline: next: '));
+  });
+
+  it('(j) no truncation note at or under the cap; detail is [] on OK', () => {
+    const { lines } = reportCheck(manyViolations(20), {});
+    assert.equal(lines.filter(isRuleLine).length, 20);
+    assert.ok(!lines.some((l) => l.includes('more rules')));
+    assert.deepEqual(reportCheck({ a: 1 }, { a: 1 }).detail, []);
+  });
+
+  it('(k) reportLoadFailure exits 2 and ends with a next: line', () => {
+    const { code, lines } = reportLoadFailure(new Error('Cannot find module eslint\nstack…'));
+    assert.equal(code, 2);
+    assert.ok(lines[0].startsWith('lint-baseline: could not run ESLint — Cannot find module eslint'));
+    assert.ok(!lines.join('\n').includes('stack…'));
+    assert.ok(lines.at(-1).startsWith('lint-baseline: next: '));
+    assert.equal(lines.filter((l) => l.includes('next:')).length, 1);
+  });
+
+  it('(l) checkAndReport writes the full list to the detail file and caps the console lines', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    const detailFile = path.join(dir, 'detail.txt');
+    try {
+      const { code, lines } = checkAndReport(manyViolations(25), {}, { detailFile });
+      assert.equal(code, 1);
+      assert.equal(lines.filter(isRuleLine).length, 20);
+      const written = fs.readFileSync(detailFile, 'utf8');
+      assert.ok(written.endsWith('\n'));
+      assert.equal(written.trimEnd().split('\n').filter(isRuleLine).length, 25);
+      assert.ok(lines.at(-1).startsWith('lint-baseline: next: '));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(m) an unwritable detail file degrades to the uncapped list, next: still last', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    try {
+      const { code, lines } = checkAndReport(manyViolations(25), {}, { detailFile: dir });
+      assert.equal(code, 1);
+      assert.equal(lines.filter(isRuleLine).length, 25);
+      assert.ok(lines.some((l) => l.startsWith('lint-baseline: could not write full list (')));
+      assert.ok(!lines.some((l) => l.startsWith('Full per-rule list:')));
+      assert.ok(lines.at(-1).startsWith('lint-baseline: next: '));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('checkAndReport writes nothing on OK', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    const detailFile = path.join(dir, 'detail.txt');
+    try {
+      const { code } = checkAndReport({ a: 1 }, { a: 1 }, { detailFile });
+      assert.equal(code, 0);
+      assert.equal(fs.existsSync(detailFile), false);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(n) defaultDetailPath is stable per cwd, distinct across cwds, under os.tmpdir()', () => {
+    const a = defaultDetailPath('/repo/a');
+    assert.equal(a, defaultDetailPath('/repo/a'));
+    assert.notEqual(a, defaultDetailPath('/repo/b'));
+    assert.equal(path.dirname(a), os.tmpdir());
+    assert.match(path.basename(a), /^lint-baseline-[0-9a-f]{8}\.txt$/);
   });
 });
 

@@ -35,7 +35,9 @@
  * load or run (not a baseline verdict).
  */
 
+import crypto from 'crypto';
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
 import { fileURLToPath } from 'url';
@@ -155,34 +157,115 @@ export function total(counts) {
   return Object.values(counts ?? {}).reduce((sum, n) => sum + n, 0);
 }
 
+/** Default re-baseline command named in the report. */
+const DEFAULT_UPDATE_HINT = 'node sdlc/tools/check-lint-baseline.mjs --update';
+
+/** At most this many violating rules are listed on the console; the rest go to the detail file. */
+export const MAX_LISTED_RULES = 20;
+
+/**
+ * Where the full per-rule violation list is written on FAIL: outside the repo
+ * (a file in the worktree would read as a dirty tree), keyed per cwd so
+ * concurrent worktrees don't clobber each other.
+ * @param {string} cwd
+ * @returns {string}
+ */
+export function defaultDetailPath(cwd) {
+  const key = crypto.createHash('sha1').update(String(cwd)).digest('hex').slice(0, 8);
+  return path.join(os.tmpdir(), `lint-baseline-${key}.txt`);
+}
+
 /**
  * Render the check outcome as log lines + exit code. Pure, so the CLI surface is
- * testable without ESLint.
+ * testable without ESLint. On FAIL the violation list is capped at `maxRules`,
+ * `detail` carries every violation line (for the detail file), and the last
+ * line is a single `lint-baseline: next:` remediation for an agent reader.
  * @param {Record<string, number>} counts
  * @param {Record<string, number>} baseline
  * @param {string} [updateHint] - the command that re-baselines
- * @returns {{code:number, lines:string[]}}
+ * @param {{maxRules?:number, detailFile?:string|null}} [options]
+ * @returns {{code:number, lines:string[], detail:string[]}}
  */
-export function reportCheck(counts, baseline, updateHint = 'node sdlc/tools/check-lint-baseline.mjs --update') {
+export function reportCheck(
+  counts,
+  baseline,
+  updateHint = DEFAULT_UPDATE_HINT,
+  { maxRules = MAX_LISTED_RULES, detailFile = null } = {},
+) {
   const { ok, violations, decreases } = compareToBaseline(counts, baseline);
   const lines = [];
   if (!ok) {
+    const detail = violations.map((v) => `  ${v.rule}: ${v.cur} > baseline ${v.base} (+${v.cur - v.base})`);
     lines.push('lint-baseline: FAIL — new ESLint errors detected.');
     lines.push('Fix them in the files you touched; the backlog is grandfathered, growth is not.');
-    for (const v of violations) lines.push(`  ${v.rule}: ${v.cur} > baseline ${v.base} (+${v.cur - v.base})`);
-    lines.push(`Only for an intentional re-baseline (burn-down): ${updateHint}`);
-    return { code: 1, lines };
+    lines.push(...detail.slice(0, maxRules));
+    if (detail.length > maxRules) lines.push(`  … and ${detail.length - maxRules} more rules.`);
+    if (detailFile) lines.push(`Full per-rule list: ${detailFile}`);
+    lines.push(
+      'lint-baseline: next: fix the new errors in the files you changed and re-run this check; ' +
+        `do not re-baseline to pass (${updateHint} is for an intentional burn-down only).`,
+    );
+    return { code: 1, lines, detail };
   }
   if (decreases.length > 0) {
     lines.push('lint-baseline: OK — and some rules shrank. Lock in the ratchet with:');
     lines.push(`  ${updateHint}`);
     for (const d of decreases) lines.push(`  ${d.rule}: ${d.cur} < baseline ${d.base} (-${d.base - d.cur})`);
-    return { code: 0, lines };
+    return { code: 0, lines, detail: [] };
   }
   lines.push(
     `lint-baseline: OK — ${total(counts)} errors across ${Object.keys(counts).length} rules, within baseline.`,
   );
-  return { code: 0, lines };
+  return { code: 0, lines, detail: [] };
+}
+
+/**
+ * Lines + exit code for "ESLint could not be loaded or run" (exit 2). Pure.
+ * @param {Error} err
+ * @returns {{code:number, lines:string[]}}
+ */
+export function reportLoadFailure(err) {
+  return {
+    code: 2,
+    lines: [
+      `lint-baseline: could not run ESLint — ${String(err?.message).split('\n')[0]}`,
+      '(eslint must be installed in this repo; run from the repo root.)',
+      'lint-baseline: next: make eslint resolvable as a devDependency through the shared install ' +
+        '(never `npm install` inside a worktree) and re-run from the repo root; ' +
+        'this is not a baseline verdict, so do not re-baseline.',
+    ],
+  };
+}
+
+/**
+ * Run `reportCheck` and, on FAIL, write the full violation list to
+ * `detailFile`. A failed write degrades to the uncapped console list plus a
+ * warning; the `next:` remediation stays the last line either way.
+ * @param {Record<string, number>} counts
+ * @param {Record<string, number>} baseline
+ * @param {{detailFile?:string|null, updateHint?:string, maxRules?:number}} [options]
+ * @returns {{code:number, lines:string[]}}
+ */
+export function checkAndReport(
+  counts,
+  baseline,
+  { detailFile = null, updateHint = DEFAULT_UPDATE_HINT, maxRules = MAX_LISTED_RULES } = {},
+) {
+  const report = reportCheck(counts, baseline, updateHint, { maxRules, detailFile });
+  if (report.code === 0 || !detailFile) return { code: report.code, lines: report.lines };
+  try {
+    fs.writeFileSync(detailFile, `${report.detail.join('\n')}\n`);
+    return { code: report.code, lines: report.lines };
+  } catch (err) {
+    const full = reportCheck(counts, baseline, updateHint, { maxRules: Infinity, detailFile: null });
+    const lines = [...full.lines];
+    lines.splice(
+      lines.length - 1,
+      0,
+      `lint-baseline: could not write full list (${String(err?.message).split('\n')[0]})`,
+    );
+    return { code: full.code, lines };
+  }
 }
 
 /** Parse argv: `--update`, `--baseline <path>`. */
@@ -202,9 +285,9 @@ async function main() {
   try {
     counts = aggregateCounts(await lintRepo(process.cwd()));
   } catch (err) {
-    console.error(`lint-baseline: could not run ESLint — ${String(err.message).split('\n')[0]}`);
-    console.error('(eslint must be installed in this repo; run from the repo root.)');
-    process.exit(2);
+    const { code, lines } = reportLoadFailure(err);
+    for (const line of lines) console.error(line);
+    process.exit(code);
   }
 
   if (update) {
@@ -215,7 +298,9 @@ async function main() {
     return;
   }
 
-  const { code, lines } = reportCheck(counts, readBaseline(baselineFile));
+  const { code, lines } = checkAndReport(counts, readBaseline(baselineFile), {
+    detailFile: defaultDetailPath(process.cwd()),
+  });
   for (const line of lines) (code ? console.error : console.log)(line);
   // A CI gate has to fail the process; a throw would print a stack instead of
   // the per-rule diff above.
