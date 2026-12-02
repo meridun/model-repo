@@ -88,6 +88,7 @@ Optional keys — an unbound key means the lane step it gates is **skipped, not 
 |---|---|---|
 | `DESIGN_ARTIFACTS` | *(design UX track)* the fork's conventions for design artifacts — what storyboards/mockups are, where they live, how they're authored; leave unbound to run spec-track only | `docs/mockups/ per its README` |
 | `KNOWN_ENV_LIMITS` | *(verify)* declared environment limitations: the gate that can't run, its accepted substitute, and the report wording | `integration suite needs local MySQL — covered via Docker e2e` |
+| `LINT_RATCHET_CMD` | *(build, verify)* the lint ratchet's invocation, read only where `LINT_CMD` is bound to the ratchet (§ 5); leave unbound otherwise | `node sdlc/tools/check-lint-baseline.mjs` · `npm run lint:baseline` |
 | `DEP_AUDIT_CMD` | dependency-vulnerability scanner; binds intake's per-pass sweep (one batch issue, never a per-issue gate) and audit's lockfile-diff check | `npm audit --json` · `pip-audit` · `cargo audit` |
 | `MIGRATIONS_DIR` | schema-migrations directory; when a diff touches it, verify runs the migration checks and audit checks the diff shape | `db/migrations/` |
 | `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | *(with `MIGRATIONS_DIR`)* roll the newest migration(s) back / forward against a disposable DB | `dbmate down` / `dbmate up` · `alembic downgrade -1` / `alembic upgrade head` |
@@ -135,11 +136,11 @@ backlog whose dependencies live in prose (`Depends on #n`, `Blocked by #n`) and 
 `blocked` label is invisible to the gate until migrated. Run it by hand once on adoption to
 review the proposals; afterwards `cycle-prep` runs the same pass every cycle (its
 `=== deps-migrate ===` section, applied under `--apply` — the binding's `dep-migrate` op) so
-prose on newly filed issues is converted without waiting for intake. The migration is a dry run
-by default:
+prose on newly filed issues is converted without waiting for intake. `<SDLC_CLI>` below is your
+profile's `SDLC_CLI` value (see the § 3 table). The migration is a dry run by default:
 
 ```bash
-node sdlc/bindings/gh-issue/sdlc.mjs deps --migrate
+<SDLC_CLI> deps --migrate
 ```
 
 It parses only **line-leading** declarations (`Depends on #12`, `- Blocked by: #13, #14`,
@@ -150,13 +151,13 @@ a reference that isn't an issue in this repo (deleted, transferred, or cross-rep
 are per-repo; keep those as `sdlc:hold` + prose). Review the list, then create the edges:
 
 ```bash
-node sdlc/bindings/gh-issue/sdlc.mjs deps --migrate --apply
+<SDLC_CLI> deps --migrate --apply
 ```
 
 Then run the derived-label pass and read its lint:
 
 ```bash
-node sdlc/bindings/gh-issue/sdlc.mjs deps --apply
+<SDLC_CLI> deps --apply
 ```
 
 `deps` rewrites `blocked` / `ready` from edge state (it does this on every `cycle-prep --apply`
@@ -183,7 +184,8 @@ itself has no dependencies) and runs through the ESLint Node API with `cache: fa
    - name: Lint ratchet — ESLint error counts must not grow
      run: npm run lint:baseline
    ```
-4. Bind `LINT_CMD` to `npm run lint:baseline` in the profile and say so on its VP5 line.
+4. Bind `LINT_CMD` to `npm run lint:baseline` in the profile and say so on its VP5 line; bind
+   `LINT_RATCHET_CMD` to the same command.
    Build and verify then gate on **ratchet passes + touched files clean** (`npx eslint <files>`);
    `npm run lint` stays the interactive/human command and is expected to be red until the
    backlog burns down. Burn it down opportunistically in files you touch, then lock in the lower
