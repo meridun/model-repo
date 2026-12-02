@@ -148,5 +148,8 @@ checkout's install. `sdlc mint`, `maint-lock`, `maint-release` bind the runtime-
 - **`--search "blocked-by:"` returns nothing.** Read edges via GraphQL.
 - **Edges take the blocker's id, not its number.**
 - **`gh` ≥ 2.86** for native dependency fields; `repo` scope on the token.
+- **Refusals are tagged.** An `sdlc` refusal prints `sdlc: SDLC-REFUSAL <message>` on stderr,
+  ending with a `sdlc: SDLC-REFUSAL next: <remediation>` line (exit 1), so
+  `grep SDLC-REFUSAL` finds every refusal and its next step.
 - The result line and JSON block contain `→`; never echo them through a shell (`../README.md`
   STOP).

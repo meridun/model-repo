@@ -69,6 +69,9 @@ import {
   planNodeModulesRefresh,
   mainCheckoutRoot,
   INSTALL_STAMP_PATH,
+  REFUSAL_TAG,
+  DEFAULT_NEXT,
+  formatRefusal,
 } from '../sdlc/bindings/gh-issue/sdlc.mjs';
 
 /**
@@ -512,6 +515,113 @@ describe('runSdlc emit', () => {
       () => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'verify'], { gh, log: () => {} }),
       /no live sdlc:claim/,
     );
+  });
+
+  describe('formatRefusal (#31)', () => {
+    const catchSdlc = (fn) => {
+      try {
+        fn();
+      } catch (err) {
+        if (err instanceof SdlcError) return err;
+        throw err;
+      }
+      return assert.fail('expected an SdlcError');
+    };
+    const TAG = `sdlc: ${REFUSAL_TAG} `;
+    const NEXT = `sdlc: ${REFUSAL_TAG} next: `;
+
+    it('the tag is one stable token with no regex metacharacters', () => {
+      assert.equal(REFUSAL_TAG, 'SDLC-REFUSAL');
+      assert.ok(DEFAULT_NEXT.length > 0);
+      assert.ok(!DEFAULT_NEXT.includes('\n'));
+    });
+
+    it('(a) illegal transition: tagged first line, next line mentions PARK', () => {
+      const lines = formatRefusal(catchSdlc(() => planAdvance(['stage:build'], 'ship')));
+      assert.ok(lines[0].startsWith(`${TAG}illegal transition`));
+      assert.ok(lines.at(-1).startsWith(NEXT));
+      assert.match(lines.at(-1), /PARK/);
+    });
+
+    it('(b) emit owned by another run: tagged, next says not to emit', () => {
+      const gh = fakeExec({
+        [COMMENTS_KEY]: JSON.stringify([
+          { body: 'sdlc:claim run-old build', createdAt: '2026-07-09T11:00:00Z' },
+          { body: 'sdlc:claim run-a build', createdAt: '2026-07-09T12:00:00Z' },
+        ]),
+      });
+      const err = catchSdlc(() => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'verify'], { gh, log: () => {} }));
+      const lines = formatRefusal(err);
+      assert.ok(lines[0].startsWith(`${TAG}emit refused`));
+      assert.ok(lines.at(-1).startsWith(NEXT));
+      assert.match(lines.at(-1), /do not emit/i);
+    });
+
+    it('(c) emit with no live claim: tagged, next says not to emit', () => {
+      const gh = fakeExec({
+        [COMMENTS_KEY]: JSON.stringify([
+          { body: 'sdlc:claim run-a build', createdAt: '2026-07-09T12:00:00Z' },
+          { body: 'sdlc:emit run-a ADVANCE → stage:verify', createdAt: '2026-07-09T12:30:00Z' },
+        ]),
+      });
+      const err = catchSdlc(() => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'verify'], { gh, log: () => {} }));
+      const lines = formatRefusal(err);
+      assert.ok(lines[0].startsWith(`${TAG}emit refused: no live sdlc:claim`));
+      assert.ok(lines.at(-1).startsWith(NEXT));
+      assert.match(lines.at(-1), /do not emit/i);
+    });
+
+    it('(d) missing argument: tagged, next is DEFAULT_NEXT', () => {
+      const gh = fakeExec({});
+      const err = catchSdlc(() => runSdlc(['emit', '609', 'run-a'], { gh, log: () => {} }));
+      const lines = formatRefusal(err);
+      assert.ok(lines[0].startsWith(`${TAG}emit requires a run-id and outcome`));
+      assert.equal(lines.at(-1), `${NEXT}${DEFAULT_NEXT}`);
+      assert.equal(gh.calls.length, 0);
+    });
+
+    it('(e) unknown command: tag on first and last lines only, USAGE intact', () => {
+      const err = catchSdlc(() => runSdlc(['bogus'], { log: () => {} }));
+      const lines = formatRefusal(err);
+      assert.equal(lines[0], `${TAG}unknown command "bogus"`);
+      assert.ok(lines.at(-1).startsWith(NEXT));
+      const middle = lines.slice(1, -1);
+      assert.ok(middle.length > 1);
+      assert.ok(middle.every((l) => !l.includes(REFUSAL_TAG)));
+      assert.equal(middle.join('\n'), err.message.split('\n').slice(1).join('\n'));
+    });
+
+    it('(f) a bare SdlcError has next === null and formats with DEFAULT_NEXT', () => {
+      const err = new SdlcError('x');
+      assert.equal(err.next, null);
+      assert.equal(err.message, 'x');
+      assert.deepEqual(formatRefusal(err), [`${TAG}x`, `${NEXT}${DEFAULT_NEXT}`]);
+    });
+
+    it('(g) err.message is unchanged (report contracts embed it)', () => {
+      const err = catchSdlc(() => planAdvance(['stage:build'], 'ship'));
+      assert.equal(
+        err.message,
+        'illegal transition stage:build → stage:ship (legal from build: stage:verify, stage:queued, stage:design, stage:intake)',
+      );
+      assert.ok(!err.message.includes('next:'));
+    });
+
+    it('specific next lines for unknown stage/outcome, already-at, missing --to, corrupt stage', () => {
+      const cases = [
+        [() => planAdvance(['stage:build'], 'nope'), /listed/],
+        [() => planEmit(['stage:build'], 'NOPE'), /listed/],
+        [() => planAdvance(['stage:build'], 'build'), /sdlc context/],
+        [() => planEmit(['stage:build'], 'BOUNCE'), /--to <stage>/],
+        [() => currentStage([]), /stage repair/],
+        [() => currentStage(['stage:a', 'stage:b']), /stage repair/],
+      ];
+      for (const [fn, re] of cases) {
+        const err = catchSdlc(fn);
+        assert.equal(typeof err.next, 'string');
+        assert.match(formatRefusal(err).at(-1), re);
+      }
+    });
   });
 
   it('CLOSE comments, drops wip, and closes the issue', () => {
