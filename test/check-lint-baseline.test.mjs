@@ -25,7 +25,13 @@ import {
   defaultDetailPath,
   reportLoadFailure,
   checkAndReport,
+  createDetailFile,
+  reportBaselineFailure,
 } from '../sdlc/tools/check-lint-baseline.mjs';
+import { spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
+
+const SCRIPT = fileURLToPath(new URL('../sdlc/tools/check-lint-baseline.mjs', import.meta.url));
 
 /** `n` distinct violating rules (each at 1 over a 0 baseline). */
 function manyViolations(n) {
@@ -265,6 +271,158 @@ describe('check-lint-baseline: remediation + capped output (#31)', () => {
     assert.notEqual(a, defaultDetailPath('/repo/b'));
     assert.equal(path.dirname(a), os.tmpdir());
     assert.match(path.basename(a), /^lint-baseline-[0-9a-f]{8}\.txt$/);
+  });
+});
+
+describe('check-lint-baseline: exclusive detail file + malformed baseline (#43)', () => {
+  const NEXT = 'lint-baseline: next: ';
+
+  it('(o) a pre-existing file at the detail path is never overwritten; output degrades', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    const detailFile = path.join(dir, 'detail.txt');
+    try {
+      fs.writeFileSync(detailFile, 'planted\n');
+      const { code, lines } = checkAndReport(manyViolations(25), {}, { detailFile });
+      assert.equal(code, 1);
+      assert.equal(fs.readFileSync(detailFile, 'utf8'), 'planted\n');
+      assert.equal(lines.filter(isRuleLine).length, 25);
+      assert.ok(lines.some((l) => l.startsWith('lint-baseline: could not write full list (')));
+      assert.ok(!lines.some((l) => l.startsWith('Full per-rule list:')));
+      assert.ok(lines.at(-1).startsWith(NEXT));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(p) a pre-existing symlink at the detail path is never followed', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    const victim = path.join(dir, 'victim.txt');
+    const detailFile = path.join(dir, 'detail.txt');
+    try {
+      fs.writeFileSync(victim, 'victim\n');
+      try {
+        fs.symlinkSync(victim, detailFile, 'file');
+      } catch (err) {
+        if (err?.code === 'EPERM' || err?.code === 'EACCES') {
+          t.skip(`cannot create symlinks here (${err.code})`);
+          return;
+        }
+        throw err;
+      }
+      const { code, lines } = checkAndReport(manyViolations(25), {}, { detailFile });
+      assert.equal(code, 1);
+      assert.equal(fs.readFileSync(victim, 'utf8'), 'victim\n');
+      assert.equal(lines.filter(isRuleLine).length, 25);
+      assert.ok(lines.some((l) => l.startsWith('lint-baseline: could not write full list (')));
+      assert.ok(lines.at(-1).startsWith(NEXT));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(q) a detail-file factory is called only on FAIL and its path is printed', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-detail-'));
+    const target = path.join(dir, 'detail.txt');
+    let calls = 0;
+    const factory = () => {
+      calls += 1;
+      return target;
+    };
+    try {
+      assert.equal(checkAndReport({ a: 1 }, { a: 1 }, { detailFile: factory }).code, 0);
+      assert.equal(calls, 0);
+      const { code, lines } = checkAndReport(manyViolations(25), {}, { detailFile: factory });
+      assert.equal(code, 1);
+      assert.equal(calls, 1);
+      assert.ok(lines.includes(`Full per-rule list: ${target}`));
+      assert.equal(lines.filter(isRuleLine).length, 20);
+      assert.equal(fs.readFileSync(target, 'utf8').trimEnd().split('\n').filter(isRuleLine).length, 25);
+      assert.ok(lines.at(-1).startsWith(NEXT));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(r) createDetailFile returns detail.txt in a fresh private lint-baseline-* directory', () => {
+    const a = createDetailFile();
+    const b = createDetailFile();
+    try {
+      assert.equal(typeof a, 'string');
+      assert.equal(path.basename(a), 'detail.txt');
+      assert.equal(path.dirname(path.dirname(a)), os.tmpdir());
+      assert.match(path.basename(path.dirname(a)), /^lint-baseline-.+/);
+      assert.ok(fs.statSync(path.dirname(a)).isDirectory());
+      assert.equal(fs.existsSync(a), false);
+      assert.notEqual(path.dirname(a), path.dirname(b));
+    } finally {
+      for (const p of [a, b]) if (typeof p === 'string') fs.rmSync(path.dirname(p), { recursive: true, force: true });
+    }
+  });
+
+  it('(s) a throwing detail-file factory degrades to the uncapped list, next: last', () => {
+    const { code, lines } = checkAndReport(manyViolations(25), {}, {
+      detailFile: () => {
+        throw new Error('ENOSPC: no space left\nsecond line');
+      },
+    });
+    assert.equal(code, 1);
+    assert.equal(lines.filter(isRuleLine).length, 25);
+    assert.ok(lines.some((l) => l.startsWith('lint-baseline: could not write full list (ENOSPC')));
+    assert.ok(!lines.some((l) => l.includes('second line')));
+    assert.ok(lines.at(-1).startsWith(NEXT));
+  });
+
+  it('(t) readBaseline throws a one-line, file-naming Error on a malformed or unreadable baseline', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-bad-'));
+    try {
+      const cases = { 'bad.json': '{ not json', 'arr.json': '[]', 'neg.json': '{"a":-1}', 'str.json': '{"a":"x"}', 'nul.json': 'null', 'frac.json': '{"a":1.5}' };
+      const files = Object.entries(cases).map(([name, text]) => {
+        const file = path.join(dir, name);
+        fs.writeFileSync(file, text);
+        return file;
+      });
+      files.push(dir); // a directory: exists but cannot be read as a file
+      for (const file of files) {
+        let caught = null;
+        try {
+          readBaseline(file);
+        } catch (err) {
+          caught = err;
+        }
+        assert.ok(caught instanceof Error, `expected a throw for ${file}`);
+        assert.ok(!caught.message.includes('\n'), `one line for ${file}: ${caught.message}`);
+        assert.ok(caught.message.includes(file), `names the file: ${caught.message}`);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(u) reportBaselineFailure exits 2 with a one-line reason and one trailing next: line', () => {
+    const { code, lines } = reportBaselineFailure(new Error('baseline x is not valid JSON\n    at stack'), 'x.json');
+    assert.equal(code, 2);
+    assert.ok(lines[0].startsWith('lint-baseline: could not read baseline — baseline x is not valid JSON'));
+    assert.ok(!lines.join('\n').includes('    at '));
+    assert.equal(lines.filter((l) => l.includes('next:')).length, 1);
+    assert.ok(lines.at(-1).startsWith(NEXT));
+    assert.ok(lines.at(-1).includes('x.json'));
+  });
+
+  it('(v) the CLI exits 2 on a malformed baseline with no stack trace (no ESLint needed)', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-cli-'));
+    try {
+      const bad = path.join(dir, 'bad.json');
+      fs.writeFileSync(bad, '{ not json');
+      const res = spawnSync(process.execPath, [SCRIPT, '--baseline', bad], { cwd: dir, encoding: 'utf8' });
+      assert.equal(res.status, 2);
+      const errLines = res.stderr.trimEnd().split(/\r?\n/);
+      assert.ok(errLines[0].startsWith('lint-baseline: could not read baseline — '), res.stderr);
+      assert.ok(errLines.at(-1).startsWith(NEXT), res.stderr);
+      assert.ok(!res.stderr.includes('SyntaxError'), res.stderr);
+      assert.ok(!/^\s+at /m.test(res.stderr), res.stderr);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 

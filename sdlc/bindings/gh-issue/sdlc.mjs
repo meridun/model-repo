@@ -124,11 +124,19 @@ export const STAGE_GRAPH = {
  * `next` is an optional one-line remediation for an agent reader, carried
  * beside the message (never inside it: report commands embed `err.message`
  * in their stdout, so the message text is a contract).
+ *
+ * `verbatimTail` is optional **trusted, fixed text only** (e.g. the USAGE
+ * block), never caller input. It is appended to the message after a newline
+ * and printed untagged by `formatRefusal`; everything before it is tagged on
+ * every line, so a newline smuggled in through an argument cannot produce an
+ * untagged line.
  */
 export class SdlcError extends Error {
-  constructor(message, { next } = {}) {
-    super(message);
+  constructor(message, { next, verbatimTail } = {}) {
+    const tail = typeof verbatimTail === 'string' && verbatimTail ? verbatimTail : null;
+    super(tail === null ? message : `${message}\n${tail}`);
     this.next = typeof next === 'string' && next ? next : null;
+    this.verbatimTail = tail;
   }
 }
 
@@ -140,18 +148,24 @@ export const DEFAULT_NEXT =
   'fix the invocation per the message above (`sdlc --help` lists usage) and re-run; never hand-edit labels or comments to work around a refusal.';
 
 /**
- * Render an SdlcError as the top-level handler's stderr lines. Pure. The first
- * message line is tagged; further message lines (e.g. USAGE) follow verbatim;
- * the last line is the tagged `next:` remediation.
+ * Render an SdlcError as the top-level handler's stderr lines. Pure. Every
+ * line of the message head (the part callers can influence, split on any
+ * newline form) is tagged; a trusted `verbatimTail` (e.g. USAGE) follows
+ * untagged and verbatim; the last line is the tagged `next:` remediation,
+ * with embedded newlines collapsed so it stays one line.
  * @param {SdlcError} err
  * @returns {string[]}
  */
 export function formatRefusal(err) {
-  const [first = '', ...rest] = String(err?.message ?? '').split('\n');
+  const message = String(err?.message ?? '');
+  const tail = typeof err?.verbatimTail === 'string' && err.verbatimTail ? err.verbatimTail : null;
+  const hasTail = tail !== null && message.endsWith(`\n${tail}`);
+  const head = hasTail ? message.slice(0, message.length - tail.length - 1) : message;
+  const next = String(err?.next ?? DEFAULT_NEXT).replace(/[\r\n]+/g, ' ');
   return [
-    `sdlc: ${REFUSAL_TAG} ${first}`,
-    ...rest,
-    `sdlc: ${REFUSAL_TAG} next: ${err?.next ?? DEFAULT_NEXT}`,
+    ...head.split(/\r\n|\n|\r/).map((line) => `sdlc: ${REFUSAL_TAG} ${line}`),
+    ...(hasTail ? tail.split('\n') : []),
+    `sdlc: ${REFUSAL_TAG} next: ${next}`,
   ];
 }
 
@@ -2987,7 +3001,7 @@ export function runSdlc(argv, deps = {}) {
   }
   const handler = COMMANDS[command];
   if (!handler) {
-    throw new SdlcError(`unknown command "${command}"\n\n${USAGE}`);
+    throw new SdlcError(`unknown command "${command}"`, { verbatimTail: `\n${USAGE}` });
   }
   handler(rest, { gh, git, npm, log, statSize }, root);
 }

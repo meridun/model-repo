@@ -183,6 +183,12 @@ itself has no dependencies) and runs through the ESLint Node API with `cache: fa
    backlog burns down. Burn it down opportunistically in files you touch, then lock in the lower
    counts with `--update` (a re-baseline that *raises* a count is a review flag, not a fix).
 
+A malformed, unreadable or wrong-shaped baseline file exits 2 with a one-line reason and a final
+`lint-baseline: next:` line, like every other failure. When more than 20 rules fail, the full list
+is written to `detail.txt` in a fresh `os.tmpdir()/lint-baseline-XXXXXX/` directory (created
+exclusively, never overwriting an existing path); the path is printed. One small directory is left
+per failing run, so clear them on shared runners.
+
 Non-ESLint stacks: the pure helpers (`aggregateCounts` / `compareToBaseline` / `reportCheck`)
 are generic — swap `lintRepo` for your linter's JSON output and keep the same baseline shape.
 
