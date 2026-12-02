@@ -31,8 +31,9 @@
  *   node sdlc/tools/check-lint-baseline.mjs --update     # re-baseline after a burn-down
  *   node sdlc/tools/check-lint-baseline.mjs --baseline <path>   # non-default baseline file
  *
- * Exit codes: 0 within baseline · 1 growth detected · 2 ESLint itself failed to
- * load or run (not a baseline verdict).
+ * Exit codes: 0 within baseline · 1 growth detected · 2 the check could not run:
+ * ESLint failed to load or run, or the baseline is unreadable or malformed (not
+ * a baseline verdict).
  */
 
 import crypto from 'crypto';
@@ -129,15 +130,42 @@ export function compareToBaseline(counts, baseline) {
   return { ok: violations.length === 0, violations, decreases };
 }
 
+/** First line of an error message (never a stack continuation). */
+function firstLine(message) {
+  return String(message).split(/\r?\n|\r/)[0];
+}
+
 /**
  * Read a committed baseline, or `{}` when absent (every rule then baselines at
- * 0, i.e. any error fails).
+ * 0, i.e. any error fails). An unreadable file, invalid JSON, or a value that
+ * is not a flat object of rule id → non-negative integer count throws an
+ * `Error` with a one-line message naming the file.
  * @param {string} [file=BASELINE_PATH]
  * @returns {Record<string, number>}
  */
 export function readBaseline(file = BASELINE_PATH) {
   if (!fs.existsSync(file)) return {};
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    throw new Error(`cannot read baseline ${file}: ${firstLine(err?.message)}`);
+  }
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (err) {
+    throw new Error(`baseline ${file} is not valid JSON: ${firstLine(err?.message)}`);
+  }
+  const valid =
+    parsed !== null &&
+    typeof parsed === 'object' &&
+    !Array.isArray(parsed) &&
+    Object.values(parsed).every((v) => Number.isInteger(v) && v >= 0);
+  if (!valid) {
+    throw new Error(`baseline ${file} must be a JSON object of rule id to non-negative integer count`);
+  }
+  return parsed;
 }
 
 /**
@@ -164,15 +192,46 @@ const DEFAULT_UPDATE_HINT = 'node sdlc/tools/check-lint-baseline.mjs --update';
 export const MAX_LISTED_RULES = 20;
 
 /**
- * Where the full per-rule violation list is written on FAIL: outside the repo
- * (a file in the worktree would read as a dirty tree), keyed per cwd so
- * concurrent worktrees don't clobber each other.
+ * A predictable per-cwd detail path under `os.tmpdir()`. Kept exported for
+ * compatibility only: `main()` no longer uses it, because a predictable name
+ * in a shared temp directory can be pre-created by another user. `main()`
+ * uses `createDetailFile` (a fresh private directory) instead.
  * @param {string} cwd
  * @returns {string}
  */
 export function defaultDetailPath(cwd) {
   const key = crypto.createHash('sha1').update(String(cwd)).digest('hex').slice(0, 8);
   return path.join(os.tmpdir(), `lint-baseline-${key}.txt`);
+}
+
+/**
+ * Path for the full per-rule violation list, inside a **fresh private
+ * directory** (`fs.mkdtempSync`: random suffix, mode 0700 on POSIX), so no
+ * other user can pre-create or plant a symlink at it. Creates the directory
+ * only; the file itself is created exclusively (`wx`) by `checkAndReport`.
+ * @param {string} [prefix] - mkdtemp prefix (default `<tmpdir>/lint-baseline-`)
+ * @returns {string} `<prefix>XXXXXX/detail.txt`
+ */
+export function createDetailFile(prefix = path.join(os.tmpdir(), 'lint-baseline-')) {
+  return path.join(fs.mkdtempSync(prefix), 'detail.txt');
+}
+
+/**
+ * Lines + exit code for "the baseline file is unreadable or malformed" (exit 2).
+ * Pure; only the first line of `err.message` is shown, never a stack.
+ * @param {Error} err
+ * @param {string} file - the baseline path
+ * @returns {{code:number, lines:string[]}}
+ */
+export function reportBaselineFailure(err, file) {
+  return {
+    code: 2,
+    lines: [
+      `lint-baseline: could not read baseline — ${firstLine(err?.message)}`,
+      `lint-baseline: next: fix or regenerate ${file} (from a clean, installed checkout: ` +
+        `${DEFAULT_UPDATE_HINT}; burn-down rules apply) and re-run; this is not a baseline verdict.`,
+    ],
+  };
 }
 
 /**
@@ -239,11 +298,14 @@ export function reportLoadFailure(err) {
 
 /**
  * Run `reportCheck` and, on FAIL, write the full violation list to
- * `detailFile`. A failed write degrades to the uncapped console list plus a
+ * `detailFile`. The file is created exclusively (flag `wx`: fails on any
+ * existing path, symlinks included, and never follows one). `detailFile` may
+ * be a path or a factory returning one; a factory is called only on FAIL. A
+ * failed factory or write degrades to the uncapped console list plus a
  * warning; the `next:` remediation stays the last line either way.
  * @param {Record<string, number>} counts
  * @param {Record<string, number>} baseline
- * @param {{detailFile?:string|null, updateHint?:string, maxRules?:number}} [options]
+ * @param {{detailFile?:string|(() => string)|null, updateHint?:string, maxRules?:number}} [options]
  * @returns {{code:number, lines:string[]}}
  */
 export function checkAndReport(
@@ -251,10 +313,14 @@ export function checkAndReport(
   baseline,
   { detailFile = null, updateHint = DEFAULT_UPDATE_HINT, maxRules = MAX_LISTED_RULES } = {},
 ) {
-  const report = reportCheck(counts, baseline, updateHint, { maxRules, detailFile });
-  if (report.code === 0 || !detailFile) return { code: report.code, lines: report.lines };
+  if (!detailFile || compareToBaseline(counts, baseline).ok) {
+    const report = reportCheck(counts, baseline, updateHint, { maxRules, detailFile: null });
+    return { code: report.code, lines: report.lines };
+  }
   try {
-    fs.writeFileSync(detailFile, `${report.detail.join('\n')}\n`);
+    const file = typeof detailFile === 'function' ? detailFile() : detailFile;
+    const report = reportCheck(counts, baseline, updateHint, { maxRules, detailFile: file });
+    fs.writeFileSync(file, `${report.detail.join('\n')}\n`, { flag: 'wx' });
     return { code: report.code, lines: report.lines };
   } catch (err) {
     const full = reportCheck(counts, baseline, updateHint, { maxRules: Infinity, detailFile: null });
@@ -281,6 +347,18 @@ export function parseArgs(argv) {
 /** CLI entry: check (default) or re-baseline (--update). */
 async function main() {
   const { update, baseline: baselineFile } = parseArgs(process.argv.slice(2));
+  // Check mode reads the baseline first, so a bad baseline fails fast with a
+  // structured exit 2 (no stack, no ESLint needed). --update never reads it.
+  let baseline = null;
+  if (!update) {
+    try {
+      baseline = readBaseline(baselineFile);
+    } catch (err) {
+      const { code, lines } = reportBaselineFailure(err, baselineFile);
+      for (const line of lines) console.error(line);
+      process.exit(code);
+    }
+  }
   let counts;
   try {
     counts = aggregateCounts(await lintRepo(process.cwd()));
@@ -298,8 +376,8 @@ async function main() {
     return;
   }
 
-  const { code, lines } = checkAndReport(counts, readBaseline(baselineFile), {
-    detailFile: defaultDetailPath(process.cwd()),
+  const { code, lines } = checkAndReport(counts, baseline, {
+    detailFile: () => createDetailFile(),
   });
   for (const line of lines) (code ? console.error : console.log)(line);
   // A CI gate has to fail the process; a throw would print a stack instead of

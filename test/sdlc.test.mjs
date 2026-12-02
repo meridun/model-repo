@@ -622,6 +622,46 @@ describe('runSdlc emit', () => {
         assert.match(formatRefusal(err).at(-1), re);
       }
     });
+
+    it('(h) #43: caller-supplied newlines are tagged on every line; err.message unchanged', () => {
+      for (const [fn, raw] of [
+        [() => planEmit(['stage:build'], 'NO\nPE'), 'NO\nPE'],
+        [() => planAdvance(['stage:build'], 'a\r\nb\rc'), 'a\r\nb\rc'],
+      ]) {
+        const err = catchSdlc(fn);
+        assert.ok(err.message.includes(raw));
+        const lines = formatRefusal(err);
+        assert.ok(lines.length >= 3);
+        assert.ok(lines.every((l) => l.startsWith(TAG)), JSON.stringify(lines));
+        assert.ok(lines.every((l) => !/[\r\n]/.test(l)));
+        assert.ok(lines.at(-1).startsWith(NEXT));
+      }
+    });
+
+    it('(i) #43: verbatimTail is appended to the message and emitted untagged', () => {
+      const err = new SdlcError('x', { verbatimTail: 'A\nB' });
+      assert.equal(err.message, 'x\nA\nB');
+      assert.equal(err.verbatimTail, 'A\nB');
+      assert.deepEqual(formatRefusal(err), [`${TAG}x`, 'A', 'B', `${NEXT}${DEFAULT_NEXT}`]);
+      assert.equal(new SdlcError('y').verbatimTail, null);
+    });
+
+    it('(j) #43: a next with embedded newlines stays exactly one trailing line', () => {
+      const lines = formatRefusal(new SdlcError('x', { next: 'do\nthis\r\nnow' }));
+      assert.deepEqual(lines, [`${TAG}x`, `${NEXT}do this now`]);
+    });
+
+    it('(k) #43: unknown command with a newline: head tagged, USAGE verbatim, message unchanged', () => {
+      const err = catchSdlc(() => runSdlc(['bo\ngus'], { log: () => {} }));
+      assert.ok(err.message.startsWith('unknown command "bo\ngus"\n\n'));
+      const usage = err.message.slice('unknown command "bo\ngus"\n\n'.length);
+      const lines = formatRefusal(err);
+      assert.deepEqual(lines.slice(0, 2), [`${TAG}unknown command "bo`, `${TAG}gus"`]);
+      assert.ok(lines.at(-1).startsWith(NEXT));
+      const middle = lines.slice(2, -1);
+      assert.equal(middle.join('\n'), `\n${usage}`);
+      assert.ok(middle.every((l) => !l.includes(REFUSAL_TAG)));
+    });
   });
 
   it('CLOSE comments, drops wip, and closes the issue', () => {
