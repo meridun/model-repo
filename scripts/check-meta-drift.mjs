@@ -21,6 +21,8 @@
  *      reports `i/crlf` or `i/mixed`). Checkouts are LF via .gitattributes; a
  *      committed CRLF file would make every checkout's bytes machine-dependent.
  *      Skipped (with a note) outside a git checkout.
+ *   6. copilot-instructions.md (L1) exceeding the L1 length cap stated in L1
+ *      itself and in `proj-doc-tiers`. Same line count as rule 3.
  *
  * Intentionally dumb: line counts + a reference regex, no markdown parsing.
  *
@@ -49,6 +51,9 @@ export const AGENT_BODY_LINE_CAP = 70;
 // L2 length cap declared by the proj-agent-skill skill.
 export const SKILL_LINE_CAP = 400;
 
+// L1 length cap declared in copilot-instructions.md and proj-doc-tiers.
+export const L1_LINE_CAP = 100;
+
 // Matches an proj-* reference token. Trailing punctuation (backticks, commas,
 // slashes for possessive `proj-x/y`) is excluded by the char class.
 const REF_RE = /proj-[a-z0-9]+(?:-[a-z0-9]+)*/g;
@@ -63,6 +68,16 @@ export function agentBodyLineCount(raw) {
     return 0;
   }
   return normalized.split(/\r?\n/).length;
+}
+
+/** Count lines of a whole file (a single trailing newline does not add a line). */
+export function fileLineCount(raw) {
+  return raw.replace(/\r?\n$/, '').split(/\r?\n/).length;
+}
+
+/** True when the file has more than `cap` lines by `fileLineCount`. */
+export function exceedsLineCap(raw, cap) {
+  return fileLineCount(raw) > cap;
 }
 
 /** Extract the unique set of proj-* reference tokens from text. */
@@ -222,7 +237,7 @@ async function main() {
     } catch {
       continue; // no SKILL.md in this dir
     }
-    const lines = raw.replace(/\r?\n$/, '').split(/\r?\n/).length;
+    const lines = fileLineCount(raw);
     if (lines > SKILL_LINE_CAP) {
       errors.push(
         `${path.relative(ROOT, skillPath)}: ${lines} lines exceeds the L2 cap of ${SKILL_LINE_CAP}.`,
@@ -260,6 +275,20 @@ async function main() {
     errors.push(
       `${file}: committed with CRLF or mixed line endings. Convert it to LF and run ` +
         '`git add --renormalize .` (the repo .gitattributes pins eol=lf).',
+    );
+  }
+
+  // Rule 6: L1 length cap.
+  let l1Raw = null;
+  try {
+    l1Raw = await fs.readFile(COPILOT_INSTRUCTIONS, 'utf8');
+  } catch {
+    // copilot-instructions.md absent — skip.
+  }
+  if (l1Raw !== null && exceedsLineCap(l1Raw, L1_LINE_CAP)) {
+    errors.push(
+      `${path.relative(ROOT, COPILOT_INSTRUCTIONS)}: ${fileLineCount(l1Raw)} lines exceeds the L1 cap of ` +
+        `${L1_LINE_CAP}. Move detail to an L2 skill or L3 doc and leave a pointer (see proj-doc-tiers).`,
     );
   }
 
