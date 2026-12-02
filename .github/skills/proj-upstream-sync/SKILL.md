@@ -1,6 +1,6 @@
 ---
 name: proj-upstream-sync
-description: Compare, port, and pin shared repo-config components between a project repo and the model-repo upstream hub (instructions, skills, agents, hooks, SDLC prompts, sync scripts). Use when asked to "sync with model-repo", "port this improvement upstream", "migrate the latest X from model-repo", or to audit a repo's shared config for drift against upstream.
+description: Compare, port, and pin shared repo-config components between a project repo and the model-repo upstream hub (instructions, skills, agents, hooks, SDLC prompts, sync scripts, repo attributes (`.gitattributes`)). Use when asked to "sync with model-repo", "port this improvement upstream", "migrate the latest X from model-repo", or to audit a repo's shared config for drift against upstream.
 ---
 
 # proj-upstream-sync

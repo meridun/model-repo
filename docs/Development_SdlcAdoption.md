@@ -30,6 +30,12 @@ Two Claude Code notes:
   dispatch machine, the per-lane tier table in `dispatch.md` is a no-op. Unset it for the
   dispatcher's environment.
 
+- Ship a root `.gitattributes` with `* text=auto eol=lf` (plus a `binary` line for each binary
+  file type your repo tracks), so issue worktrees, clones and CI all check out LF regardless of
+  each machine's `core.autocrlf`; otherwise a byte-comparing gate can go red on one machine and
+  green on another for the same commit. On an existing repo, run `git add --renormalize .` once
+  and re-checkout any worktree created before the file landed.
+
 - *(optional)* `.github/skills/proj-doc-tiers/` → your harness's skill dir (Claude Code:
   `.claude/skills/proj-doc-tiers/`). Copy it if the ship stage's docs fan-out should follow the
   hub-and-spoke tier discipline; skip it if your docs are a flat README.

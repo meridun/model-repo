@@ -4,6 +4,7 @@ import {
   cavemanHookMatchesL1,
   extractCavemanHookRule,
   extractCavemanSection,
+  findIndexEolViolations,
 } from '../scripts/check-meta-drift.mjs';
 
 const RULE = 'Terse by default. No recap unless asked.';
@@ -38,4 +39,20 @@ test('extractCavemanHookRule pulls the rule text after the prefix', () => {
 test('cavemanHookMatchesL1 is whitespace-insensitive and detects drift', () => {
   assert.equal(cavemanHookMatchesL1(l1, settings(RULE)), true);
   assert.equal(cavemanHookMatchesL1(l1, settings('Terse by default. No recap ever.')), false);
+});
+
+test('findIndexEolViolations reports i/crlf and i/mixed paths only', () => {
+  const records = [
+    'i/lf    w/crlf  attr/text=auto eol=lf\tREADME.md',
+    'i/crlf  w/crlf  attr/                \tdocs/win file.md',
+    'i/mixed w/mixed attr/                \tscripts/mixed.mjs',
+    'i/none  w/none  attr/                \tempty.txt',
+    'i/-text w/-text attr/                \timage.png',
+    '',
+  ];
+  assert.deepEqual(findIndexEolViolations(records.join('\0')), [
+    'docs/win file.md',
+    'scripts/mixed.mjs',
+  ]);
+  assert.deepEqual(findIndexEolViolations(''), []);
 });
