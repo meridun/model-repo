@@ -88,7 +88,9 @@ are neither. Headings:
   - **Risky seams**: security/trust-boundary notes, migration or concurrency hazards, anything
     build must not get wrong — including an explicit **invariant-impact line**: how the change
     relates to each of `<INVARIANTS>`.
-  - **Test strategy**: the test cases (named surfaces + what each proves), unit vs integration.
+  - **Test strategy**: the test cases (named surfaces + what each proves), unit vs integration,
+    plus a **Pre-existing test changes** line naming each existing test the change modifies,
+    removes, or skips and why, or `none`; build and verify treat any unnamed change as forbidden.
   - **Out of scope**: what this deliberately does not do.
 
 **Ordering is an edge, not a sentence.** If the plan requires another open issue to land first
@@ -128,7 +130,11 @@ whole cost of the standard phase for a bug fix; don't inflate it.
 
   Then swap `stage:design` → `stage:queued`, remove `sdlc:wip`. Comment a 2–4 line summary — the
   decision (if any) and where it was recorded, and a pointer to the body's
-  `## Implementation plan` for the queued reviewer.
+  `## Implementation plan` for the queued reviewer. End the comment with an
+  `### Acceptance criteria snapshot` block: the `## Acceptance criteria` section copied
+  **verbatim** as it stands at this ADVANCE. It is the queued-gate reference verify compares the
+  criteria against; the reference is always the snapshot in design's **newest** ADVANCE, so a
+  re-ADVANCE after a bounce re-snapshots.
 - **BOUNCE** → `stage:intake` — on inspection the item is **incoherent or mis-scoped** (not a
   single unit of work, or unclear what's being asked), **or** a section intake owns
   (`## Requirements` / `## Acceptance criteria`) is factually wrong. The second case bounces
@@ -163,4 +169,7 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 - **Spec rot is handled at build**, not by re-speccing here on a clock: the plan records its
   baseline SHA and named paths; build revalidates when `<DEFAULT_BRANCH>` has moved over them and
   bounces back only on material invalidation.
+- **The AC snapshot fixes the spec the human approved.** The criteria copied into the ADVANCE
+  comment are what the queued reviewer saw; verify bounces any later edit to them that the plan
+  or a human did not sanction, so build cannot reach green by rewriting the criteria.
 - Honors the universal worker loop in [`../README.md`](../README.md).

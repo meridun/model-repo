@@ -281,7 +281,7 @@ run headless on a cron, and be debugged by a human reading one issue top to bott
 
 ## Evidence gates — what each lane must prove, not just do
 
-Three checks make the evidence a lane hands on trustworthy rather than merely present. Each
+Four checks make the evidence a lane hands on trustworthy rather than merely present. Each
 closes a gap where a pass could look complete while proving nothing.
 
 - **Baseline before code (build).** A build pass first runs the targeted tests on the worktree
@@ -301,6 +301,18 @@ closes a gap where a pass could look complete while proving nothing.
   build ADVANCE with a baseline but no ledger was written under the rule and is a bounce — so
   omitting the ledger is not a way around it. New code is reverted to a neutral stub, not
   deleted, so the red is an assertion failure rather than an import error.
+- **Spec and tests are fixed (design → build → verify).** Build could otherwise reach green by
+  editing the spec instead of the code. Design's ADVANCE comment ends with an **Acceptance
+  criteria snapshot**, a verbatim copy of the criteria the queued reviewer approves, and its
+  plan names every pre-existing test the change may modify, remove, or skip. Build treats the
+  criteria and every pre-existing test as read-only, except for test changes the plan names. A
+  criterion that looks wrong goes back to intake, and an unnamed test change goes back to
+  design. Verify compares the criteria with the snapshot in design's newest ADVANCE (checkbox
+  state ignored). It also reviews the diff for deleted, skipped, or loosened pre-existing
+  tests. An unsanctioned change of either kind bounces to build; a criterion that was factually
+  wrong continues on to intake through build. **Grandfathering is narrow:** an item whose design
+  ADVANCE carries no snapshot (designed before the rule, or the already-built floor) has the
+  criteria check recorded not applicable rather than bounced.
 - **Evidence at HEAD (ship).** Verify and audit record the branch HEAD SHA they evaluated. Ship
   bounces to build if the branch carries non-doc commits after the audited SHA (reports with no
   SHA fall back to comment dates), runs the full suite once when the tree it is about to

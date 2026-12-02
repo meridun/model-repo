@@ -40,6 +40,13 @@ Decide the sub-case first (idempotency — schedulers fire on a clock, not on ne
   and tighten or replace the test if it stays green. Rows the bounce does not dispute, whose
   tests are unchanged, may be copied forward as in the skip case. Continue on the branch as in
   the incomplete-branch case below.
+  A verify bounce for **acceptance-criteria drift** is fixed by restoring the
+  `## Acceptance criteria` section verbatim from the `### Acceptance criteria snapshot` in
+  design's newest ADVANCE comment (`write-section` — the one sanctioned edit build makes to that
+  section); if you hold that the edited criterion is the correct one, BOUNCE → `stage:intake`
+  instead with your evidence. A bounce for a **pre-existing test weakened** is fixed by restoring
+  the test and fixing the code; if the test genuinely must change, BOUNCE → `stage:design` so
+  the plan names it.
   One bounce names no defect: ship's "code committed after the audited SHA". There the work is
   to account for those commits, not to fix them — read each against the plan and the
   acceptance criteria. Within the plan → make sure tests cover them, add or update their
@@ -145,7 +152,14 @@ Decide the sub-case first (idempotency — schedulers fire on a clock, not on ne
     (esp. undefined / external results), never assume single-user state. Don't touch unrelated files.
   - **Test everything changed** — beyond the red-first AC tests, cover whatever else the diff
     touches — and run them targeted yourself (`<TEST_CMD>`) until
-    green, diagnosing failures. Never make a red go green by weakening or deleting the test. Run the lint gate (`<LINT_CMD>`) clean — where the project binds
+    green, diagnosing failures. **Acceptance criteria and pre-existing tests are read-only.**
+    Build never edits `## Acceptance criteria`, and to reach green it never removes, skips,
+    loosens, or re-baselines a test that exists on `origin/<DEFAULT_BRANCH>` (deleted cases,
+    removed or weakened assertions, relaxed expected values or tolerances, broadened
+    catch-alls). The sole exception is a change named in the reviewed plan's *Pre-existing test
+    changes* line. A criterion that looks wrong is a **BOUNCE → `stage:intake`**; a pre-existing
+    test that must change but the plan does not name is a spec gap, **BOUNCE → `stage:design`**.
+    Verify checks both. Run the lint gate (`<LINT_CMD>`) clean — where the project binds
     it to the **ratchet** (`node sdlc/tools/check-lint-baseline.mjs`: no new lint errors vs the
     committed per-rule baseline), the files you touched must *also* lint clean on their own
     (`npx eslint <files>`); the inherited backlog is grandfathered, growth is not. Do **not** run
@@ -169,7 +183,8 @@ usually sound; most build failures are implementation or readiness, not "the des
   required sections: the **baseline check** result, and a **Red-green ledger** — one row per
   acceptance criterion: the test that covers it, the recorded red (failing assertion line), the
   green, or the stated exemption. Verify reads the ledger; a criterion missing from it bounces
-  back here.
+  back here. Add one line, **Pre-existing tests touched**: each existing test the branch
+  modifies, removes, or skips with the plan line that authorizes it, or `none`.
 - **BOUNCE → `stage:queued`** *(the common bounce)* — the item turned out **not ready**: blocked by a
   dependency that must land first, or otherwise not buildable *yet* though the design is fine. This
   is a **readiness regression**: swap the stage marker back, remove `sdlc:wip`, and **record
@@ -224,6 +239,10 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 - **A test earns trust by failing first.** Each behavior-changing criterion needs a recorded,
   right-reason red before its green; the ledger in the ADVANCE comment is the evidence verify
   checks. Exemptions are stated, never implied by a blank row.
+- **The spec and the existing tests are fixed.** Build reaches green by changing code, never by
+  editing `## Acceptance criteria` or weakening a pre-existing test; only a test change the
+  reviewed plan names is allowed. Verify compares the criteria to design's queued-gate snapshot
+  and reviews the diff of pre-existing tests.
 - **Targeted tests only.** Full suite, integration, and a real run belong to verify; build proves the
   unit-level wiring it changed. The PR is ship's job, not build's.
 - Honors the universal worker loop in [`../README.md`](../README.md).
