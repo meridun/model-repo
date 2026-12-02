@@ -15,19 +15,14 @@
   (the default/integration branch). `main`/`master` is prod: never branch from, checkout, or merge
   to it unless explicitly requested. Adjust to your repo's actual branch model.
 
-## Memory vs Documentation
-
-- Claude Code: use its own `~/.claude` memory for fresh or uncertain lessons. Copilot: use
-  `/memories/` (workspace-local, not version-controlled).
-- Promote to L3 docs once verified, broadly applicable, and useful to humans — then shorten the
-  memory entry to a pointer.
-
 ## Documentation Tiers
 
 - **L1** (this file) — loaded every request. Principles + routing only. Keep ≤100 lines.
 - **L2** (`.github/skills/*/SKILL.md`) — auto-loaded when task matches skill description.
   Detailed patterns. Keep ≤400 lines.
 - **L3** (`docs/`) — read explicitly when needed. Architecture, deep reference. Unlimited.
+- **Memory** — fresh or uncertain lessons go to harness memory (Claude Code `~/.claude`, Copilot
+  `/memories/`), not docs; promotion rules are in `proj-doc-tiers`.
 
 The skill list and agent list are auto-injected into every request — do not duplicate them here.
 Match task to skill description and load it before implementing.
@@ -91,14 +86,9 @@ checked); for Copilot, restate this section at the top of a session if it drifts
 
 ## graphify
 
-Once `graphify-out/graph.json` exists (see [graphify](https://github.com/anthropics)), it's your
-**first** action for any architecture / structure / "how do I…, where is…, what does…" question —
-before grep or raw reads. It returns a scoped subgraph, usually far smaller than raw output.
-
-- `graphify query "<question>"` — scoped subgraph for how/where/what; `graphify path "<A>" "<B>"`
-  for relationships; `graphify explain "<concept>"` for a focused concept.
-- Read source files only to modify/debug specific code, when the graph lacks detail, or when it's
-  stale.
+Once `graphify-out/graph.json` exists, `graphify query`/`path`/`explain` comes first for any
+architecture, where, how, or what question, before grep or raw reads; read source only to modify
+or debug code, or when the graph lacks detail or is stale (`docs/Development_TokenTools.md`).
 
 ## Token wrappers
 

@@ -1,10 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import {
   cavemanHookMatchesL1,
+  exceedsLineCap,
   extractCavemanHookRule,
   extractCavemanSection,
+  fileLineCount,
   findIndexEolViolations,
+  L1_LINE_CAP,
+  SKILL_LINE_CAP,
 } from '../scripts/check-meta-drift.mjs';
 
 const RULE = 'Terse by default. No recap unless asked.';
@@ -55,4 +60,28 @@ test('findIndexEolViolations reports i/crlf and i/mixed paths only', () => {
     'scripts/mixed.mjs',
   ]);
   assert.deepEqual(findIndexEolViolations(''), []);
+});
+
+const lines = (n) => `${Array.from({ length: n }, (_, i) => `line ${i + 1}`).join('\n')}\n`;
+
+test('fileLineCount ignores one trailing newline and treats CRLF like LF', () => {
+  assert.equal(fileLineCount('a\nb\nc\n'), 3);
+  assert.equal(fileLineCount('a\nb\nc'), 3);
+  assert.equal(fileLineCount('a\r\nb\r\nc\r\n'), 3);
+  assert.equal(fileLineCount(''), 1);
+});
+
+test('exceedsLineCap passes at the limit and fails one line over', () => {
+  assert.equal(exceedsLineCap(lines(L1_LINE_CAP), L1_LINE_CAP), false);
+  assert.equal(exceedsLineCap(lines(L1_LINE_CAP + 1), L1_LINE_CAP), true);
+});
+
+test('line caps match the limits the doc tiers state', () => {
+  assert.equal(L1_LINE_CAP, 100);
+  assert.equal(SKILL_LINE_CAP, 400);
+});
+
+test('the live L1 file is within the L1 cap', () => {
+  const raw = readFileSync(new URL('../.github/copilot-instructions.md', import.meta.url), 'utf8');
+  assert.equal(exceedsLineCap(raw, L1_LINE_CAP), false, `L1 is ${fileLineCount(raw)} lines`);
 });
