@@ -160,7 +160,7 @@ Decide the sub-case first (idempotency — schedulers fire on a clock, not on ne
     changes* line. A criterion that looks wrong is a **BOUNCE → `stage:intake`**; a pre-existing
     test that must change but the plan does not name is a spec gap, **BOUNCE → `stage:design`**.
     Verify checks both. Run the lint gate (`<LINT_CMD>`) clean — where the project binds
-    it to the **ratchet** (`node sdlc/tools/check-lint-baseline.mjs`: no new lint errors vs the
+    it to the **ratchet** (`<LINT_RATCHET_CMD>`: no new lint errors vs the
     committed per-rule baseline), the files you touched must *also* lint clean on their own
     (`npx eslint <files>`); the inherited backlog is grandfathered, growth is not. Do **not** run
     the full suite here — that's verify's job.
