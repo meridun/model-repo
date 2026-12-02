@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
   cavemanHookMatchesL1,
+  CLARIFICATION_MARKER,
+  CLARIFICATION_MARKER_FILES,
+  CLARIFICATION_MENTION_ANCHOR,
   exceedsLineCap,
   extractCavemanHookRule,
   extractCavemanSection,
   fileLineCount,
+  filesMissingMarker,
   findIndexEolViolations,
   L1_LINE_CAP,
   SKILL_LINE_CAP,
@@ -84,4 +88,53 @@ test('line caps match the limits the doc tiers state', () => {
 test('the live L1 file is within the L1 cap', () => {
   const raw = readFileSync(new URL('../.github/copilot-instructions.md', import.meta.url), 'utf8');
   assert.equal(exceedsLineCap(raw, L1_LINE_CAP), false, `L1 is ${fileLineCount(raw)} lines`);
+});
+
+test('filesMissingMarker returns only entries lacking the marker', () => {
+  const entries = [
+    { path: 'a.md', text: 'x [NEEDS CLARIFICATION: q? Recommended: r] y' },
+    { path: 'b.md', text: 'no marker here' },
+    { path: 'c.md', text: 'see [NEEDS CLARIFICATION:' },
+  ];
+  assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MARKER), ['b.md']);
+  assert.deepEqual(filesMissingMarker([], CLARIFICATION_MARKER), []);
+});
+
+test('filesMissingMarker matches the literal prefix, not a near miss', () => {
+  const entries = [
+    { path: 'no-colon.md', text: 'a [NEEDS CLARIFICATION] b' },
+    { path: 'lower.md', text: 'a [needs clarification: q] b' },
+  ];
+  assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MARKER), ['no-colon.md', 'lower.md']);
+});
+
+test('CLARIFICATION_MARKER_FILES lists the README and the intake and design lanes', () => {
+  assert.equal(CLARIFICATION_MARKER, '[NEEDS CLARIFICATION:');
+  assert.deepEqual(CLARIFICATION_MARKER_FILES, [
+    'sdlc/README.md',
+    'sdlc/lanes/intake.md',
+    'sdlc/lanes/design.md',
+  ]);
+});
+
+test('the live core files carry the clarification marker', () => {
+  const entries = CLARIFICATION_MARKER_FILES.map((p) => ({
+    path: p,
+    text: readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'),
+  }));
+  assert.equal(entries.length, 3);
+  assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MARKER), []);
+});
+
+test('CLARIFICATION_MENTION_ANCHOR is the mention-rule phrase', () => {
+  assert.equal(CLARIFICATION_MENTION_ANCHOR, 'mention, not a marker');
+});
+
+test('the live core files state the mention rule', () => {
+  const entries = CLARIFICATION_MARKER_FILES.map((p) => ({
+    path: p,
+    text: readFileSync(new URL(`../${p}`, import.meta.url), 'utf8'),
+  }));
+  assert.equal(entries.length, 3);
+  assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MENTION_ANCHOR), []);
 });

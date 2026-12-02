@@ -143,13 +143,23 @@ Append two sections (`write-section`):
   requirements (a few lines; capture constraints found in docs/code during research).
 - `## Acceptance criteria` — a checklist of observable outcomes build/verify can be held to.
 
+Where a requirement or criterion hinges on a missing input with **no defensible default**, don't
+carry the ambiguity as prose: write `[NEEDS CLARIFICATION: <question> Recommended: <answer>]`
+inline at that point (README evidence anatomy, *Clarification markers*), in plain prose, never
+in backticks; when you only quote the syntax, always put it in code. Where a reasonable
+default exists, decide it and say so; scope questions with options still get the debate framing
+in PARK below, and markers are how that PARK's open questions become durable in the sections.
+
 **Preserve the original author text** — your sections go below it, never replace it. Idempotent:
 if the sections already exist from a prior pass, re-verify them cheaply against your research and
 touch them only if wrong. Downstream sections (`## Design`, `## Implementation plan`) belong to
 the design worker — never write or edit those here.
 
 ### 3. EMIT exactly one outcome
-- **ADVANCE** — coherent, scoped, novel, requirements + AC written into the body, and no
+- **ADVANCE** — coherent, scoped, novel, requirements + AC written into the body, no open
+  `[NEEDS CLARIFICATION:` marker left in `## Requirements` or `## Acceptance criteria` (scan both
+  before emitting; only a marker in plain prose is open: the syntax inside a code span or code
+  block is a mention, not a marker, and does not block), and no
   product/scope question open (either none existed, or a prior PARK's answer is now in-thread). If
   you are graduating an answered debate: append the one-line
   decision + issue link to `<DECISION_RECORD>` and land it on `<DEFAULT_BRANCH>` now — decisions are
@@ -189,6 +199,16 @@ the design worker — never write or edit those here.
   > Need from you before this advances:
   > - [ ] Is offline support in scope for v1, or post-launch?
   > - [ ] Is this a dup of #412 (same idea)?
+
+  **Open clarification markers also PARK.** If the scan before ADVANCE finds any open marker in
+  `## Requirements` or `## Acceptance criteria`, write the sections with the markers in place
+  first, then PARK with **every** open marker gathered into **one** checklist comment, one item
+  per marker, each carrying its recommended answer:
+  > - [ ] Requirements: Which export formats ship in v1? (recommended: CSV only)
+
+  On resume, once the human has answered in-thread, replace each answered marker **in place**
+  with the settled text (`write-section`), then ADVANCE. An unanswered marker stays, and the
+  item re-PARKs with the same checklist.
 - **BOUNCE / CLOSE** — incoherent, out of scope (check the non-goals), or a confirmed duplicate. Close
   with a one-paragraph rationale (link the dup). Remove `sdlc:wip`.
 
@@ -237,6 +257,8 @@ dependency edge).
   anything is missing; and an issue filed to **enroll in-flight developer work** starts from a
   branch that already exists — intake's job there is to describe the *gap*, not to pretend the work
   is greenfield.
+- **Clarification markers are not retroactive.** Items already past intake when the marker rule
+  landed are not re-gated, and intake scans only the two sections it owns.
 - **No code changes, no branches.** Intake reads, re-stages, and edits only the
   `## Requirements` / `## Acceptance criteria` sections; its sole repo edit is the
   `<DECISION_RECORD>` graduation via the throwaway docs-only worktree.

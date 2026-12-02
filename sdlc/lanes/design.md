@@ -56,7 +56,11 @@ Then pick the sub-case (idempotency — don't redo a built artifact):
   the spec track (see ADVANCE).
 - **UX decision recorded, or UX never owed** → the **spec track**. Write the implementation plan
   (below) and ADVANCE. If the body already carries a current `## Implementation plan`, verify it
-  cheaply instead of rewriting — that's the done-artifact no-op.
+  cheaply instead of rewriting — that's the done-artifact no-op. Before ADVANCE, scan
+  `## Requirements`, `## Acceptance criteria` and `## Implementation plan` for an open
+  `[NEEDS CLARIFICATION:` marker (README evidence anatomy, *Clarification markers*); any open
+  marker means PARK, not ADVANCE. Only a marker in plain prose is open: the syntax inside a code
+  span or code block is a mention, not a marker, and does not block.
 
 **Salvage sweep (cheap), before writing the plan:** check for pre-existing design or
 implementation notes — in the thread and body, on a predecessor issue linked in the body, and on
@@ -102,6 +106,11 @@ are neither. Headings:
     removes, or skips and why, or `none`; build and verify treat any unnamed change as forbidden.
   - **Out of scope**: what this deliberately does not do.
 
+  The plan may carry a `[NEEDS CLARIFICATION: <question> Recommended: <answer>]` marker only
+  where a decision hinges on a missing input with **no defensible default**. Where a reasonable
+  default exists, decide it; the queued reviewer vetoes. Write an open marker in plain prose,
+  never in backticks; when the plan only quotes the syntax, always put it in code.
+
 **Ordering is an edge, not a sentence.** If the plan requires another open issue to land first
 (a provider this consumes, a split-off predecessor, a migration another item owns), record it as
 a **dependency edge** — `dep-edge <this> <blocker>`, this issue *blocked by* that one. The same
@@ -124,6 +133,16 @@ whole cost of the standard phase for a bug fix; don't inflate it.
 
   The item re-enters when the human answers in-thread and clears `sdlc:needs-human`. **Never PARK
   for spec review** — that's what the queued gate is for.
+- **PARK** — *open clarification marker*: the pre-ADVANCE scan found an open marker in
+  `## Requirements`, `## Acceptance criteria` or `## Implementation plan`. Like the UX pick, this
+  is a missing input with no default, not spec review. Write the plan with its markers in place
+  first, then add `sdlc:needs-human`, remove `sdlc:wip` (lane stays `stage:design`), and comment
+  **every** open marker in **one** checklist, one item per marker, each with its recommended
+  answer, e.g.:
+  > - [ ] Implementation plan: Which retention window applies? (recommended: 30 days)
+
+  An open marker in intake's sections is a missing input, not a factual defect, so it PARKs
+  here rather than bouncing (README EMIT, *Upstream defects bounce*).
 - **ADVANCE** → `stage:queued` — the spec is written (and, when UX was owed, the decision is
   graduated). If you're graduating a fresh in-thread answer, record it first: append the one-line
   decision + issue link to `<DECISION_RECORD>`, and update whatever tracking your
@@ -178,6 +197,15 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 - **Spec rot is handled at build**, not by re-speccing here on a clock: the plan records its
   baseline SHA and named paths; build revalidates when `<DEFAULT_BRANCH>` has moved over them and
   bounces back only on material invalidation.
+- **Clarification markers resume in place.** Once the human answers in-thread, replace each
+  answered marker with the settled text (`write-section`) **before** ADVANCE, so the
+  `### Acceptance criteria snapshot` never contains a marker. A marker in intake's
+  `## Requirements` / `## Acceptance criteria` is the one exception to section ownership:
+  replace only the marker span with the answer, touch nothing else in that section, and list
+  each replacement in your Prior-work check. An unanswered marker stays, and the item re-PARKs
+  with the same checklist. A mention of the syntax in code is never replaced on resume; only
+  open markers in plain prose are. Items already past design when the marker rule landed are not
+  re-gated; design scans only the sections it owns or consumes.
 - **The AC snapshot fixes the spec the human approved.** The criteria copied into the ADVANCE
   comment are what the queued reviewer saw; verify bounces any later edit to them that the plan
   or a human did not sanction, so build cannot reach green by rewriting the criteria.
