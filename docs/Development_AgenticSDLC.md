@@ -231,6 +231,11 @@ finish without the answer, and PARK begs for attention. The spec is a *completed
 reasonable default (the worker's judgment) — the human's role is veto at the queued gate, where
 silence is fine and items batch by capacity.
 
+Intake and design carry any such missing input as a **clarification marker** in the section that
+owns it, never as prose; a lane does not ADVANCE while one is open, and PARKs with all open
+markers in one checklist, each with a recommended answer. Syntax, scope and the mention-versus-
+marker rule: `sdlc/README.md` (*Clarification markers*).
+
 Product/scope questions stay at intake as **decision debates** — intake PARKs with the options
 framed in-issue, the human decides, and intake records a `<DECISION_RECORD>` one-liner before
 routing onward. Design owns the UX pick and the plan; intake owns whether/what to build at all.
