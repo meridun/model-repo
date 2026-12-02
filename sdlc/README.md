@@ -273,7 +273,7 @@ body, Feature description, PBI description) is the binding's `read` / `write-sec
 | `## Requirements` | intake | design, build |
 | `## Acceptance criteria` | intake | build, verify |
 | `## Design` *(when the UX track ran)* | design | build |
-| `## Implementation plan` (baseline SHA, approach, touched paths, risky seams, test strategy, out of scope) | design | **human at queued**, build |
+| `## Implementation plan` (baseline SHA, lessons applied, approach, touched paths, risky seams, test strategy, out of scope) | design | **human at queued**, build |
 
 ## Files
 

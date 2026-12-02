@@ -44,6 +44,7 @@ Optional — an unbound key means the lane step it gates is **skipped, not impro
 | `SCHEMA_DUMP` | | with `MIGRATIONS_DIR`: the committed schema dump the migration tool regenerates |
 | `DOCS_ROOT` | `docs/` | docs-tiers skill: root of the L3 documentation tree |
 | `DOC_DOMAINS` | `Development_*` (plus the hubs `Overview.md`, `Architecture.md`, `Documentation.md`) | docs-tiers skill: thematic domain prefixes |
+| `LESSONS_DIR` | `docs/lessons/` | the lessons store: one file per issue, `<LESSONS_DIR>/<issue#>.md`, with the fields **Issue, Paths, Failure class, Lesson** (full format in `lanes/ship.md`). Ship writes an entry when the item bounced or parked on its way through; design reads the entries whose Paths overlap its touched paths. Unbound → both steps are skipped |
 | `TOKEN_TOOL` | `vtk`, transparent-wrapper mode — never prefix it (see `docs/Development_TokenTools.md`); commands run unwrapped where it is absent | shell-output compactor and its mode (explicit-prefix / transparent-wrapper — see `.github/agents/sdlc-worker.agent.md`) |
 
 ## Variation points (`docs/Development_SdlcComposability.md`)
@@ -52,7 +53,7 @@ Optional — an unbound key means the lane step it gates is **skipped, not impro
 - **VP1 tracker:** exactly as `bindings/gh-issue/BINDING.md`; labels per its `labels.md`.
 - **VP2 topology:** single repo.
 - **VP3 modules:** design UX track **off** (`DESIGN_ARTIFACTS` unbound — spec track only); PSI
-  lane **off**.
+  lane **off**; lessons loop **on** (`LESSONS_DIR` bound).
 - **VP4 dispatcher:** trigger is **manual, focused runs only** (`focus.md`, one issue at a time)
   — no scheduled task is registered for this repo, and none should be until the trusted-author
   gate exists (the repo is public). Machine lock `.git/sdlc-maint.lock`; issue-scoped worktrees

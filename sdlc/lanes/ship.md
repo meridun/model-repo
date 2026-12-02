@@ -43,7 +43,8 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
   file list for this: both flag cleanly merged files and can miss a take-one-side resolution.
   On a git too old for `--remerge-diff`, treat any merge commit after the audited SHA that
   touched a non-doc path as un-reviewed.
-  - None, or only commits confined to `<DOCS_SINKS>` paths (an earlier ship pass's fan-out) or
+  - None, or only commits confined to `<DOCS_SINKS>` or `<LESSONS_DIR>` paths (an earlier ship
+    pass's fan-out or lesson entry) or
     merges with no hand-resolved non-doc hunk → the evidence covers the code; proceed.
   - Any commit touching a non-doc path after the audited SHA — or between the verified SHA and
     the audited one — is un-reviewed code: **BOUNCE → build**, naming the commits. Build
@@ -60,7 +61,7 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
   code conflict is a **BOUNCE → build** naming the conflicting paths.
 - **Post-merge check — the reports describe the branch, the PR ships the merge.** After the
   merge step, if the tree you are about to ship differs from the audited one outside
-  `<DOCS_SINKS>` — `git diff --name-only <audit-sha>..HEAD` lists a non-doc path — run
+  `<DOCS_SINKS>` or `<LESSONS_DIR>` — `git diff --name-only <audit-sha>..HEAD` lists a non-doc path — run
   `<FULL_SUITE_CMD>` and `<LINT_CMD>` on it before opening the PR. The gate above already
   ruled out un-reviewed branch code, so any such path came in through a merge of
   `<DEFAULT_BRANCH>` — yours just now, or one already on the branch that no suite has run on —
@@ -92,7 +93,24 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
   - **Decisions were already recorded at intake** — do **not** re-log them or add ADR-style history;
     current/future-facing prose only.
   - Retire any tracking-board entry for the now-shipped item and close its roadmap entry.
-- **Commit the docs to the same feat branch** — code and its docs ship together in one PR.
+- **Lessons entry — only when the item bounced or parked** (skip when `<LESSONS_DIR>` is
+  unbound). Read the outcome history (`history <issue>`): every outcome marker with `BOUNCE` or
+  `PARK` from any lane, plus any human rewind the thread records (e.g. a queued-gate rejection
+  back to design). None → write nothing. Otherwise write `<LESSONS_DIR>/<issue#>.md`, creating
+  the directory if it is missing; overwrite an existing entry rather than appending (one file per
+  issue keeps a re-run idempotent and concurrent PRs conflict-free). Format, 10 lines or fewer:
+  - title line `# Lesson: #<issue#> <title>`
+  - `- **Issue:** #<issue#>`
+  - `- **Paths:** <comma-separated>` — the shipped diff's paths
+    (`git diff --name-only origin/<DEFAULT_BRANCH>...HEAD`), excluding the lesson file itself;
+    collapse to the parent directory when there are more than about 8 files.
+  - `- **Failure class:** <from-lane> BOUNCE to <to-lane>: <class>` or
+    `<lane> PARK: <reason>` — one line per distinct class.
+  - `- **Lesson:** <1 to 3 sentences>` — forward-looking: what a planner touching these paths
+    should do differently. Not a run narrative; no raw logs, command output, or secrets.
+
+  Entries are advisory planning input, not decisions — decisions stay in `<DECISION_RECORD>`.
+- **Commit the docs (and any lesson entry) to the same feat branch** — code and its docs ship together in one PR.
 - **Open the PR** (`pr-open`) `<type>/<issue#>-<slug>` → `<DEFAULT_BRANCH>`. Body: what shipped,
   the binding's close-on-merge link (`Closes #<issue>` on GitHub; the work-item association on
   ADO), and a **Proof of work** block so the human merging does not have to reassemble the
@@ -108,7 +126,8 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
     build's ledger or verify's re-proof).
   - **Post-merge check:** the result on the merged tree, or "skipped — tree matches the
     audited one outside the docs".
-  - **Since the reports:** what ship itself added (the docs commits, the merge).
+  - **Since the reports:** what ship itself added (the docs commits, the merge), and the lessons
+    result: the lesson commit, "lessons: none (no bounce/park)", or "lessons: skipped (unbound)".
 
 ### 3. EMIT exactly one outcome
 - **ADVANCE (terminal)** — docs fanned out and the PR is open. Remove `stage:ship` and `sdlc:wip`.

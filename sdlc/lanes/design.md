@@ -66,6 +66,13 @@ the call. When a partial implementation exists, the plan covers the **gap**: rec
 its HEAD alongside the Baseline, and mark in Touched what's already done vs remaining. Nothing
 found → say so in one line and move on; this is a sweep, not an excavation.
 
+**Lessons sweep (cheap; skip when `<LESSONS_DIR>` is unbound):** once your own approach names its
+touched paths, and before writing the plan, read the entries in `<LESSONS_DIR>` whose **Paths**
+overlap a touched path — the same file, or one is a directory prefix of the other. A missing
+directory means no entries. Entries are advisory: apply or reject each relevant one, and record
+the call in the plan's **Lessons** line. A lesson never overrides `## Requirements` or
+`## Acceptance criteria`.
+
 **The implementation plan** is a section you append to the issue's evidence record
 (`write-section`, *preserving every existing section* — you own only your sections; see the
 README's evidence anatomy). It is a **detailed plan, not code**. The boundary is **decisions vs. expression**: the
@@ -81,6 +88,8 @@ are neither. Headings:
 - `## Implementation plan` —
   - **Baseline**: the `origin/<DEFAULT_BRANCH>` short SHA the plan was written against (build's
     spec-rot check keys off this).
+  - **Lessons**: each relevant `<LESSONS_DIR>` entry by issue, applied or rejected with one line
+    why; or `none relevant`; or `skipped (store unbound)`.
   - **Approach**: what changes conceptually, why this shape, and the ordered steps to build it.
   - **Touched**: per file — what changes in it: new/changed functions with signatures, data
     shapes, DB migrations. Name the closest existing pattern to extend and honor the project's

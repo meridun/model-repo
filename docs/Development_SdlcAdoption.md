@@ -90,6 +90,7 @@ Optional keys — an unbound key means the lane step it gates is **skipped, not 
 | `SCHEMA_DUMP` | *(with `MIGRATIONS_DIR`)* the committed schema dump the migration tool regenerates; must travel in the same diff as the migration | `db/schema.sql` |
 | `DOCS_ROOT` | *(docs-tiers skill)* root of the L3 documentation tree | `docs/` |
 | `DOC_DOMAINS` | *(docs-tiers skill)* thematic domain prefixes files route into | `Architecture_*, Testing_*, UserGuide_*` |
+| `LESSONS_DIR` | *(ship writes, design reads)* lessons store, one file per issue that bounced or parked on its way through (`<LESSONS_DIR>/<issue#>.md`: Issue, Paths, Failure class, Lesson — format in `sdlc/lanes/ship.md`); design applies or rejects the entries overlapping its touched paths in the plan's **Lessons** line. Leave unbound for no behavior change; binding it also makes ship's evidence gate treat the directory as docs, so bind a docs-only directory (never one that holds executable code) | `docs/lessons/` |
 | `TOKEN_TOOL` | shell-output compactor — either an explicit prefix on every command, or a transparent shell wrapper (see `.github/agents/sdlc-worker.agent.md` for the two binding modes) | `tok` |
 
 `INVARIANTS` is the one that most repays effort — it is the shared acceptance criterion build

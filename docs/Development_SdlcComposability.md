@@ -234,7 +234,7 @@ Spec version: <framework tag>
 | PROJECT · REPO_PATH · WORKER_AGENT · DEFAULT_BRANCH · PROD_BRANCH · WORKTREE_ROOT | … |
 | BUILD_CMD · TEST_CMD · FULL_SUITE_CMD · LINT_CMD · SMOKE_CMD | … |
 | LANG_CONVENTIONS · INVARIANTS · DECISION_RECORD · DOCS_SINKS | … |
-| optional: DESIGN_ARTIFACTS · KNOWN_ENV_LIMITS · DEP_AUDIT_CMD · MIGRATIONS_DIR (+ down/up/dump) · DOCS_ROOT · DOC_DOMAINS · TOKEN_TOOL | unbound = the lane step is skipped |
+| optional: DESIGN_ARTIFACTS · KNOWN_ENV_LIMITS · DEP_AUDIT_CMD · MIGRATIONS_DIR (+ down/up/dump) · DOCS_ROOT · DOC_DOMAINS · LESSONS_DIR · TOKEN_TOOL | unbound = the lane step is skipped |
 ## Variation points
 - Spine: intake → design → queued → build → verify → audit → ready → shipping → complete
   (or the collapsed tail)
