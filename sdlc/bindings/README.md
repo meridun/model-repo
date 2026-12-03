@@ -73,7 +73,7 @@ Write-side, dispatcher:
 | `reap <issue>` | verify-before-write: re-prove the lock's age, then strip `sdlc:wip` only, leave every other marker, record the reap on the issue. |
 | `advance <issue> <stage>` | dispatcher-side stage swap (the conflict bounce), validated against the stage graph, verify-before-write. |
 | `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write; refuses an issue that is neither by a trusted author nor vouched, or is on `sdlc:hold`. |
-| `park <issue> <reason>` | `sdlc:needs-human` + comment (multi-stage marker, stalled worker). |
+| `park <issue> <reason>` | `sdlc:needs-human` + comment (multi-stage, stalled worker, pass cap). |
 | `dep-migrate` | *(optional)* convert line-leading prose declarations (`Depends on #n`, `Blocked by #n`, `**Dependencies:** …`) in open-issue records into edges; idempotent; unresolvable references logged as skipped. Run every cycle and by intake. |
 | `readiness-derive` | *(optional)* rewrite derived readiness markers from edges + lint (edge-less `blocked`, cycles). |
 | `sweep-ack` | *(optional)* mark the close-sweep window processed; absent → the sweep is window-bounded and idempotent. |

@@ -82,7 +82,9 @@ the profile stays authoritative). Required keys:
 | `DECISION_RECORD` | Where decisions are logged (a doc section, a registry file) | `docs/Decisions.md` |
 | `DOCS_SINKS` | Documentation targets ship fans out to | `README.md, docs/API.md` |
 
-Optional keys — an unbound key means the lane step it gates is **skipped, not improvised**:
+Optional keys — an unbound key means the lane step it gates is **skipped, not improvised** (for
+the three cap keys, that cap is not applied; `sdlc/dispatch.md` per-lane step 5 holds what each
+does):
 
 | Key | Meaning | Example |
 |---|---|---|
@@ -98,6 +100,9 @@ Optional keys — an unbound key means the lane step it gates is **skipped, not 
 | `SDLC_DOCS` | directory or URL prefix holding the framework's reference docs (`Development_Sdlc*.md`, `Development_AgenticSDLC.md`); every doc pointer inside `sdlc/` is written `<SDLC_DOCS>/<file>`. Bind without a trailing slash; the pointers add the `/`. Bind your local copy or upstream's URL; leave unbound to skip those pointers | `docs` · `https://github.com/meridun/model-repo/blob/main/docs` |
 | `DOCS_SKILL` | *(ship)* name of the installed docs-tiers skill whose naming/sizing/placement rules the docs fan-out applies inline; leave unbound to skip that clause | `acme-doc-tiers` |
 | `LESSONS_DIR` | *(ship writes, design reads)* lessons store, one file per issue that bounced or parked on its way through (`<LESSONS_DIR>/<issue#>.md`: Issue, Paths, Failure class, Lesson — format in `sdlc/lanes/ship.md`); design applies or rejects the entries overlapping its touched paths in the plan's **Lessons** line. Bind without a trailing slash; the pointers add the `/`. Leave unbound for no behavior change; binding it also makes ship's evidence gate treat the directory as docs, so bind a docs-only directory (never one that holds executable code) | `docs/lessons` |
+| `PASS_TOKEN_CAP` | *(dispatch)* one worker pass's token ceiling, judged as it ends | `100000` |
+| `PASS_DURATION_CAP_MIN` | *(dispatch)* minutes a worker pass may run before it is stopped | `45` |
+| `CYCLE_TOKEN_CAP` | *(dispatch)* token total after which a cycle spawns no worker | `500000` |
 | `TOKEN_TOOL` | shell-output compactor — either an explicit prefix on every command, or a transparent shell wrapper (see `.github/agents/sdlc-worker.agent.md` for the two binding modes) | `tok` |
 
 `INVARIANTS` is the one that most repays effort — it is the shared acceptance criterion build
@@ -255,7 +260,11 @@ Cadence: hourly is typical (the 2h reap threshold assumes ≤ hourly). Options:
 - **CI cron** (GitHub Actions `schedule:`) — a job that runs the agent CLI against the pointer.
 
 **Enable it only once your queue depth justifies the spend** — each cycle costs tokens per non-empty
-lane. Until then, run it manually on demand.
+lane. Until then, run it manually on demand. Before it runs unattended, bind the three cap keys
+(`PASS_TOKEN_CAP`, `PASS_DURATION_CAP_MIN`, `CYCLE_TOKEN_CAP`): a tripped pass cap can park the
+issue, a reached cycle cap stops the cycle spawning, and unbound means no cap (`sdlc/dispatch.md`
+per-lane step 5 has the limits — the token cap judges a pass only after it ends, and the
+duration cap stops a worker only when the dispatcher is awake to check).
 
 **On a public repo, know the trust gate first.** With `gh-issue`, only issues filed by an owner,
 org member or collaborator are eligible, claimable or enrolled; anyone else's issue waits until a
@@ -273,8 +282,8 @@ conflict scan are scripted too and you've observed several clean cycles.
 
 The dispatcher's digest (end of every run) is your dashboard: cycle duration, machine-lock result,
 git maintenance, one line per lane, queue depths, parked items, and **token cost per lane + cycle
-total**. That token line is the trend to watch for cost regressions. Parked (`sdlc:needs-human`)
-items are your action queue.
+total**, plus the budget caps and any trips. That token line is the trend to watch for cost
+regressions. Parked (`sdlc:needs-human`) items are your action queue.
 
 **Track which pipeline paths the chain has actually exercised.** A full-chain ADVANCE run proves
 the happy path, but most BOUNCE/PARK/CONTINUE tails start out unproven — keep a short provenance

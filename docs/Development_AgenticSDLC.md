@@ -88,7 +88,8 @@ merge-and-close. Multi-repo forks make the tail explicit; both forms conform.
    and is left alone; an unprovable age is left alone too. Reaped issues **keep their worktrees** —
    the next worker reuses them (build's CONTINUE resumption depends on it). For a stall it detects
    in its *own* cycle, the dispatcher self-heals by resuming the worker **once**, then parking the
-   item `sdlc:needs-human` — never an unbounded retry loop. Human-set labels (`sdlc:needs-human`,
+   item `sdlc:needs-human` — never an unbounded retry loop. A tripped budget cap skips that
+   resume (the dispatcher's budget caps, below). Human-set labels (`sdlc:needs-human`,
    `sdlc:hold`) are never touched by any automation.
 
 5. **Bounce to the lane that owns the failure; park for the human.** A red test bounces to build; a
@@ -355,7 +356,10 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   [`sdlc/lanes/`](../sdlc/lanes/) file once in an issue-scoped worktree, ending its reply with the
   fenced JSON result block (`{issue, outcome, next_stage, notes}`) the dispatcher consumes — so
   self-heal and digest read structured data instead of parsing prose, and a missing or malformed
-  block is a recorded contract violation with prose fallback.
+  block is a recorded contract violation with prose fallback. Optional budget caps
+  (`PASS_TOKEN_CAP`, `PASS_DURATION_CAP_MIN`, `CYCLE_TOKEN_CAP`) bound the spend: a pass over
+  its token cap (judged when it ends) or stopped past its duration cap (when the dispatcher next
+  checks) parks the issue it held, and a cycle at its token cap spawns no more workers.
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
   filtered to one issue via `cycle-prep --issue <N>`. Because the dispatcher re-runs a lane
