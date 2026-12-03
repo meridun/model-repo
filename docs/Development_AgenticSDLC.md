@@ -425,6 +425,10 @@ or unknown lane labels routes to a human instead of being interpreted.
   holds the maintenance lock and releases it in a `finally`; a lock held elsewhere is *reported and
   skipped*, never a cycle failure. It cannot run from inside a worktree (the lock is a directory
   under a real `.git`), which is why the dispatcher only ever runs it in the main checkout.
+  Without `--apply` it is a preview: every maintenance section (`git-maint`, `node-modules`,
+  `worktree-sweep`, `conflict-scan`, `deps`) reports what it would change and changes nothing
+  locally. Three things still happen: the lock is taken and released, `git-maint` runs
+  `fetch origin --prune` (remote-tracking refs only), and the gate still reaps stale locks.
   `--issue <N>` (and `lanes --issue <N>`) is the focused-dispatch filter: depths, ineligible
   breakdowns, and the integrity list stay global; only the eligible/blocked lists are trimmed to
   #N, plus one verdict line — `focus #N: eligible in <lane>` | `ineligible in <lane> (<reasons>)`
