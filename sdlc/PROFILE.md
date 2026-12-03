@@ -57,11 +57,13 @@ Optional — an unbound key means the lane step it gates is **skipped, not impro
 - **VP2 topology:** single repo.
 - **VP3 modules:** design UX track **off** (`DESIGN_ARTIFACTS` unbound — spec track only); PSI
   lane **off**; lessons loop **on** (`LESSONS_DIR` bound).
-- **VP4 dispatcher:** trigger is **manual, focused runs only** (`focus.md`, one issue at a time)
-  — no scheduled task is registered for this repo, and none should be until the trusted-author
-  gate exists (the repo is public). Machine lock `.git/sdlc-maint.lock`; issue-scoped worktrees
-  at `<WORKTREE_ROOT>/<issue#>`; lane tiers per `dispatch.md`'s table; shared dependency install
-  not applicable (zero dependencies — the `node-modules` step is a no-op).
+- **VP4 dispatcher:** trigger is **manual, focused runs only** (`focus.md`, one issue at a time) —
+  no scheduled task is registered for this repo. The trusted-author gate it waited on now exists
+  (the binding's author-trust rule and `sdlc:vouched`); registering one stays the owner's call, made
+  with the binding's residual trust risks in view (the repo is public). Machine lock
+  `.git/sdlc-maint.lock`; issue-scoped worktrees at `<WORKTREE_ROOT>/<issue#>`; lane tiers per
+  `dispatch.md`'s table; shared dependency install not applicable (zero dependencies — the
+  `node-modules` step is a no-op).
 - **VP5 quality bars:** the commands above; no linter, so the lint gate is the two static
   checks; `KNOWN_ENV_LIMITS` declares the prompt-only substitute for the real run.
 - **Deterministic core:** `<SDLC_CLI>` owns every operation `BINDING.md` marks **CLI**.

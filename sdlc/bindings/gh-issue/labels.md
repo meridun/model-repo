@@ -16,6 +16,7 @@ The `gh-issue` binding's marker substrate: every `stage:*` / `sdlc:*` / `priorit
 | `sdlc:wip` | `#d93f0b` | Per-issue lock. Machine-owned, volatile. Paired with an `sdlc:claim` comment. |
 | `sdlc:needs-human` | `#e99695` | Parked — a worker needs a human decision. Automation never advances it. |
 | `sdlc:hold` | `#000000` | Human keep-off. No worker touches it. |
+| `sdlc:vouched` | `#0e8a16` | Human-set: work this issue although its author is not trusted (`BINDING.md` §3). Vouches for the issue, never its comments. Automation never sets it. |
 | `priority:critical` | `#b60205` | Claimed first within a lane. |
 | `priority:medium` | `#fbca04` | Default priority. |
 | `priority:future` | `#c2e0c6` | Claimed last. |
@@ -56,15 +57,17 @@ see `<SDLC_DOCS>/Development_SdlcAdoption.md` § 4).
 Every open issue carries **exactly one** `stage:*` label — the pipeline invariant the dispatcher
 enforces (`sdlc/dispatch.md` Step 0b). **Zero** stage labels makes an issue invisible to every lane
 forever (a triage escapee that will never be built or closed): the dispatcher auto-repairs it to
-`stage:intake` (verify-before-write) — intake is the safe re-entry, re-routing or reconciling from
-there. That covers the post-ship window too: ship's terminal ADVANCE removes `stage:ship` and the
-merge normally closes the issue promptly; an issue that outlives a dispatch cycle awaiting merge
-is routed back through intake, whose evidence-based reconciliation (open PR in flight / already
-merged) is a safe no-op or a PARK-with-evidence, never duplicate work. **Two or more** `stage:*`
-labels make an issue eligible in two lanes at once — two workers could claim it in one cycle — so
-the dispatcher parks it (`sdlc:needs-human`) for a human to pick: a snapshot can't adjudicate the
-right stage. `sdlc:wip` or `sdlc:needs-human` on a zero-stage issue means a worker died
-mid-transition; the same repair applies.
+`stage:intake` (`sdlc stage-repair`, verify-before-write) — intake is the safe re-entry, re-routing
+or reconciling from there. Only a trusted or vouched issue not on `sdlc:hold` is repaired; an
+untrusted, unvouched issue with no stage label is left alone and is not an integrity fault. That
+covers the post-ship window too: ship's terminal ADVANCE removes `stage:ship` and the merge normally
+closes the issue promptly; an issue that outlives a dispatch cycle awaiting merge is routed back
+through intake, whose evidence-based reconciliation (open PR in flight / already merged) is a safe
+no-op or a PARK-with-evidence, never duplicate work. **Two or more** `stage:*` labels make an issue
+eligible in two lanes at once — two workers could claim it in one cycle — so the dispatcher parks it
+(`sdlc:needs-human`) for a human to pick: a snapshot can't adjudicate the right stage. `sdlc:wip` or
+`sdlc:needs-human` on a zero-stage issue means a worker died mid-transition; the same repair
+applies.
 
 The runtime check is a **hand-edit backstop**: the reference CLI's transition validation never
 creates a zero/dual-stage state, but labels edited by hand or by tooling outside the CLI still
@@ -91,6 +94,7 @@ gh label create "stage:ship"    --color 0052cc --description "Awaiting docs fan-
 gh label create "sdlc:wip"          --color d93f0b --description "Per-issue lock (machine-owned)" --force
 gh label create "sdlc:needs-human"  --color e99695 --description "Parked — needs a human decision" --force
 gh label create "sdlc:hold"         --color 000000 --description "Human keep-off — no worker touches it" --force
+gh label create "sdlc:vouched"      --color 0e8a16 --description "Human vouches for an issue from an untrusted author" --force
 
 # priority
 gh label create "priority:critical" --color b60205 --description "Claimed first within a lane" --force

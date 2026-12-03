@@ -112,10 +112,17 @@ per-lane depths, the `sdlc:needs-human` / `sdlc:hold` lists, each lane's candida
 worker prompts (per-lane dispatch step 2 — created-at is what workers FIFO-order candidates by),
 and each open issue's `stage:*` marker count (Step 0b). With the binding's core, one report
 carries all of this (gh-issue: the `=== lanes ===` section of `cycle-prep`): per-lane depths,
-CLAIM-ordered eligibility (with a `(hold N, needs-human N, wip N, blocked N)` ineligibility
-breakdown when a lane's depth exceeds its eligible count — so a snapshot bug is distinguishable
-from expected ineligibility), a `blocked (open blockers): #c ← #a, #b` line naming each blocked
-item's open blockers, and the ≠1-stage-marker list.
+CLAIM-ordered eligibility (with a `(hold N, needs-human N, wip N, untrusted N, blocked N)`
+ineligibility breakdown when a lane's depth exceeds its eligible count — so a snapshot bug is
+distinguishable from expected ineligibility), a `blocked (open blockers): #c ← #a, #b` line
+naming each blocked item's open blockers, the Step 0b enrolment list (gh-issue: `enrol (no stage
+label): #a, #b (left alone: hold N, untrusted N)`), and the ≠1-stage-marker list.
+
+**Author trust gates eligibility too.** An issue whose author the binding does not trust is
+ineligible in every lane unless a human vouched for it (gh-issue: the `sdlc:vouched` label; the
+trust rule itself is the binding's) — the `untrusted` bucket. Never vouch for an issue yourself, and
+never claim, route or relabel one to get round the gate: vouching is a human's call after reading
+the issue.
 
 **Blocking is read from the tracker's dependency edges (`dep-read`), never from markers or
 prose.** An issue with any **OPEN** blocker is ineligible in every lane this cycle — leave it out
@@ -125,7 +132,9 @@ on the next cycle automatically; no sweep, window or ack is involved in gating. 
 fails (the binding's report says so — gh-issue: `deps: edge query FAILED … blocked gate NOT
 applied`), the cycle degrades to the marker-only gate: record it in the digest and don't spawn
 `stage:build`+ workers for items whose record names an unmerged blocker until the next cycle can
-read edges again.
+read edges again. Author trust fails closed in the same case (gh-issue: the same query carries
+it, and the report adds `trust: author associations unavailable`): only vouched issues stay
+eligible that cycle.
 
 **Prose declarations → edges, every cycle (`dep-migrate`, optional).** Where the binding's core
 offers it (gh-issue: `sdlc deps --migrate --apply`, part of `cycle-prep --apply` as the
@@ -221,8 +230,11 @@ that refusal as "in use — leave it", never force.
    if all three hold: upstream shows `[gone]` in `git branch -vv`, `pr-state <branch>` reports
    merged, and the local tip SHA equals the PR's head SHA. Any check ambiguous → leave it,
    record it.
-7. PR snapshot: `pr-list`. For each PR that is **conflicting** with `<DEFAULT_BRANCH>` and whose
-   linked issue is not `sdlc:wip`/`sdlc:needs-human`/`sdlc:hold`: `comment` on the issue
+7. PR snapshot: `pr-list`. Only a PR from this repository (not a fork) whose author the binding
+   trusts may drive the step; skip any other PR with a logged line and write nothing for it — its
+   link to an issue must not let a stranger bounce it. For each such PR that is **conflicting**
+   with `<DEFAULT_BRANCH>` and whose linked issue is not
+   `sdlc:wip`/`sdlc:needs-human`/`sdlc:hold`: `comment` on the issue
    `sdlc-dispatch: branch <name> conflicts with <DEFAULT_BRANCH> — needs a merge`, and if the
    issue sits in `stage:verify`/`stage:audit`/`stage:ship`, `advance` it back to `stage:build`
    (conflict resolution is build's lane). Verify-before-write: re-read the issue's markers
@@ -241,11 +253,16 @@ lanes at once — two workers could claim it in one cycle. From the Step 0 snaps
 the markers are already in hand), count each open issue's `stage:*` markers and act on every
 issue where the count ≠ 1:
 
-- **Zero `stage:*` markers → auto-repair:** `stage-repair <issue>` sets `stage:intake` so the
-  item re-enters the pipeline at the front, and record it for the digest. Intake is the safe
-  re-entry — it re-routes (or reconciles already-shipped work) from there. Verify-before-write:
-  re-read the issue's markers immediately before the edit — another dispatch run may have
-  repaired it already (then skip and record).
+- **Zero `stage:*` markers → enrol, trusted issues only:** for each enrolment candidate the
+  snapshot lists (gh-issue: the `enrol (no stage label): …` line), `stage-repair <issue>` sets
+  `stage:intake` so the item enters the pipeline at the front, and record it for the digest.
+  Intake is the safe re-entry — it re-routes (or reconciles already-shipped work) from there. A
+  candidate is trusted or vouched and not on `sdlc:hold`. An untrusted, unvouched issue with no
+  stage marker is left alone: it is not an integrity fault, and only a human vouches for it. A
+  held one gains nothing from enrolment and is skipped. Verify-before-write: `stage-repair`
+  re-reads the issue's markers and author trust immediately before the edit and refuses an
+  untrusted, unvouched or held issue (record the refusal; never work around it); another
+  dispatch run may have repaired it already (then it skips — record that).
 - **Two or more `stage:*` markers → park, don't guess:** the correct stage depends on branch/PR
   state a snapshot can't adjudicate. `park` it (`sdlc:needs-human`, stage markers untouched,
   comment `sdlc-dispatch: multiple stage:* markers (<list>) — pipeline can't pick one; parked for
@@ -261,9 +278,9 @@ For each lane (intake, design, build, verify, audit, ship — `stage:queued` has
 the human throttle):
 
 1. Eligible = open, `stage:<lane>`, not `sdlc:wip` / `sdlc:needs-human` / `sdlc:hold`, no open
-   blocker. Decide from the Step 0 snapshot; re-query the lane fresh ONLY if an earlier worker
-   this cycle ADVANCEd an item into it. Zero eligible → skip the lane; record `<LANE>: skipped
-   (empty)`.
+   blocker, trusted or vouched. Decide from the Step 0 snapshot; re-query the lane fresh ONLY if an
+   earlier worker this cycle ADVANCEd an item into it. Zero eligible → skip the lane; record
+   `<LANE>: skipped (empty)`.
 2. Otherwise spawn ONE subagent, `subagent_type: <WORKER_AGENT>`, **with the lane's `model` set
    explicitly — never let a worker inherit the dispatcher's model** (the dispatcher itself may be
    downsized). Route volume work to the cheapest model that reliably does it:
@@ -352,8 +369,9 @@ Finish with:
 - Git + worktree maintenance: `<DEFAULT_BRANCH>` updated, artifact rebuilt/kept, branches
   pruned/left (with reasons), worktrees removed/left, conflicted PRs flagged (and any stage
   swaps), skipped ops, open-PR state.
-- Stage-marker integrity: 0-marker issues auto-routed to intake (ids), multi-stage issues parked
-  (ids + marker lists), or `stage markers: all clean`.
+- Stage-marker integrity: 0-marker issues enrolled to intake (ids; untrusted and held ones left
+  alone, by count), multi-stage issues parked (ids + marker lists), or `stage markers: all
+  clean`.
 - One line per lane, derived from each worker's JSON result block (issue, outcome, next_stage —
   note any worker whose block was missing/malformed and required prose fallback, and any self-heal
   resumes/parks).

@@ -104,6 +104,7 @@ form — `claim`, `emit`, `dep-edge`, … — is the operation table in
 | claim lock + timestamp | `sdlc:wip` + claim comment | stage-Task claim line written by rev-CAS + transient `sdlc:wip` visibility tag |
 | park to human | `sdlc:needs-human` | `sdlc:needs-human` **on the Feature**, HUMAN ACTION REQUIRED discussion comment |
 | human keep-off | `sdlc:hold` | `sdlc:hold` |
+| author trust | `authorAssociation` OWNER / MEMBER / COLLABORATOR, else the human-set `sdlc:vouched` label | not yet declared by the binding |
 | evidence record | issue **body sections** for durable artifacts (`## Requirements` / `## Acceptance criteria` / `## Design` / `## Implementation plan`, one owner per section) + comments for protocol traffic | split by level: Feature comments (team-facing traffic), PBI description (tech spec/plan), stage Tasks (agent working memory) |
 | hierarchy & ordering | n/a (flat issues) | ADO Parent link (membership), predecessor/successor links (provider→consumer order) |
 | tag mutation safety | `gh` label ops | **all tag ops via `sdlc.ps1`** — raw ADO CLI replaces rather than appends |

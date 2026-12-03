@@ -122,8 +122,8 @@ spawn it.
   **newest** ADVANCE comment (`history`) and compare it with the current `## Acceptance criteria`
   section, ignoring checkbox state (workers may tick boxes) and whitespace-only reflow.
   Identical → record "AC unchanged since queued gate". Different, and the reviewed plan names
-  the change or an in-thread human comment states or accepts the edit → cite it and do not
-  bounce. Otherwise **BOUNCE → `stage:build`** (failure class: acceptance-criteria drift),
+  the change or a trusted human's in-thread comment states or accepts the edit → cite it and
+  do not bounce. Otherwise **BOUNCE → `stage:build`** (failure class: acceptance-criteria drift),
   naming the changed criteria with old and new text. Say in the body which way it should be
   fixed. Usually build restores the snapshot. If the new text corrects a criterion that was
   factually wrong (it contradicted the author text, the code, or `<INVARIANTS>`), say so with
@@ -198,9 +198,9 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   either change the plan does not name is a bounce. Items whose design ADVANCE carries no
   snapshot are recorded not applicable, never bounced for it.
 - **Prior work is re-checked, not trusted.** An existing report — green or not, current HEAD or
-  not — is re-run, never skipped on (README WORK); a human's rewind comment says where to look
-  first. Evidence that the work already shipped (merged PR) → PARK with the evidence for a human to
-  close.
+  not — is re-run, never skipped on (README WORK); a trusted human's rewind comment says where to
+  look first. Evidence that the work already shipped (merged PR) → PARK with the evidence for a
+  human to close.
 - **Reuse build's `feat/<issue>` branch** for new tests; don't cut a new one. (Exception: the
   no-branch fallback — an item built outside the pipeline is verified on `<DEFAULT_BRANCH>`, and its
   new specs are handed to ship for a home.)

@@ -97,7 +97,7 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 - **Review the diff, not the world.** Scope to what the branch changed vs `<DEFAULT_BRANCH>`; full-repo
   audits are a separate, human-initiated activity.
 - **Prior work is re-checked, not trusted.** An existing report is re-audited, never skipped on
-  (README WORK); a human's rewind comment says where to look first. Evidence that the work already
-  shipped (merged PR) → PARK with the evidence for a human to close.
+  (README WORK); a trusted human's rewind comment says where to look first. Evidence that the work
+  already shipped (merged PR) → PARK with the evidence for a human to close.
 - Audit **commits nothing and cuts no branch** — it reads build's branch and re-stages.
 - Honors the universal worker loop in [`../README.md`](../README.md).
