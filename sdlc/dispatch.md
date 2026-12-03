@@ -19,9 +19,8 @@ runtime, not binding, and are spelled out here.
 > discovery/plan/approval phases, no role-agent substitution, no "mechanical default" dispatch —
 > the fan-out below is the whole topology. This is the specific-over-general precedence such layers
 > themselves document. Workers are immune by construction (`<WORKER_AGENT>` has no delegation
-> tool). See
-> `<SDLC_DOCS>/Development_SdlcComposability.md` (*Coexistence with session-orchestration layers*)
-> for a worked example.
+> tool). See `<SDLC_DOCS>/Development_SdlcComposability.md` (*Coexistence with session-orchestration
+> layers*) for a worked example.
 
 > **Serial variant.** For a simpler single-worker pipeline, replace Step -1 + Step 0 with a global
 > gate — *any* `sdlc:wip` younger than 2h aborts the whole run; else reap and proceed — and run
