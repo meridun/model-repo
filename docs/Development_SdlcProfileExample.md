@@ -36,6 +36,7 @@ Spec version: `model-repo v0.1.0`
 | `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | `dbmate down` / `dbmate up` |
 | `SCHEMA_DUMP` | `db/schema.sql` |
 | `DOCS_ROOT` / `DOC_DOMAINS` | `docs/` / `Architecture_*, Testing_*, UserGuide_*` |
+| `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(none)* |
 | `TOKEN_TOOL` | *(none)* |
 
 ## Variation points

@@ -26,17 +26,26 @@ convention are in
   the lane prompts always named, with the root derived as `../<repo>-wt` from the main checkout.
   Before, `sdlc worktree` created `<repo>-wt-<issue#>` siblings and `sdlc worktree-sweep` matched
   only those, so the sweep never reaped a worktree the lanes created.
+- Budget caps (#18). Three optional profile keys limit the dispatcher's spend. A per-pass token
+  cap is judged when the pass ends and parks the issue the worker held. A per-pass duration cap
+  lets the dispatcher stop a worker it finds past the ceiling and park its issue. That check
+  happens only when the dispatcher is next awake, so the stop can come late, or never on a host
+  with no timed wait. A per-cycle token cap
+  stops the cycle spawning workers. The digest reports each cap, or `unbound`, and every trip.
 
 ### Porting notes
 
 - **Placeholders:** with the gh-issue binding, `WORKTREE_ROOT` must equal `../<repo>-wt`, where
   `<repo>` is the main checkout's directory name: the CLI derives the root that way and takes no
-  override (#36). Other bindings are unchanged.
+  override (#36). Other bindings are unchanged. New optional keys `PASS_TOKEN_CAP`,
+  `PASS_DURATION_CAP_MIN` and `CYCLE_TOKEN_CAP` (#18); unbound, that cap is not applied.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
   comment; ship's lesson entries draw only on outcome markers and trusted rewind comments;
   dispatch Step 0b enrols only trusted or vouched zero-stage issues and skips held ones.
+  `dispatch.md` gains per-lane step 5, *Budget caps*, a cap block in the digest, and a skipped
+  resume when a cap forbids it; `focus.md` stops on a tripped cap (#18). Workers are unchanged.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -58,7 +67,7 @@ convention are in
   nothing. Separate-git-dir, submodule and bare layouts are refused this way ("unsupported
   layout"). The exported `worktreeName` is replaced by `worktreeRootFor`, `issueWorktreePath`,
   `matchIssueWorktree` and `resolveMainCheckout`; `parseWorktrees` takes the main checkout path
-  instead of the repo name.
+  instead of the repo name. Budget caps (#18): none — the dispatcher applies them in prose.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -70,7 +79,8 @@ convention are in
   longer swept; remove them once by hand (`git worktree remove <path>` after checking they hold
   no work). A fork that adapted `worktreeName` must port that change to `worktreeRootFor`. A fork
   whose main checkout uses a separate git dir, is a submodule or is bare can no longer use
-  `sdlc worktree` or `sdlc worktree-sweep`; both refuse with "unsupported layout".
+  `sdlc worktree` or `sdlc worktree-sweep`; both refuse with "unsupported layout". Budget caps
+  (#18): not breaking; a profile that binds none of the three keys behaves as before.
 
 ## v0.1.0
 

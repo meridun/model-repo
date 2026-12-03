@@ -21,6 +21,7 @@ itself:
 | BOUNCE | stop — the serial re-run rule follows ADVANCE only; rerun focus mode for another pass |
 | CONTINUE | stop — the issue stays in a lane that already ran this cycle; rerun focus mode to resume |
 | CLOSE, IDLE (lost the claim race) | stop |
+| a budget cap tripped (`dispatch.md` per-lane step 5) | stop — a pass cap may park #<N> |
 
 Locking is the normal per-issue worker claim (`sdlc:wip` + the binding's claim record). Between
 a worker's EMIT and the next worker's claim the issue is briefly unlocked; if a concurrent
