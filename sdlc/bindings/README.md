@@ -73,6 +73,7 @@ Write-side, dispatcher:
 | Op | Contract |
 |---|---|
 | `reap <issue>` | verify-before-write: re-prove the lock's age, then strip `sdlc:wip` only, leave every other marker, record the reap on the issue. |
+| `release <issue> <run-id>` | owner-scoped release of a lock of any age (self-heal, pass caps): verify-before-write — re-read the markers and the live claim's server-proven owner, trusted records only; only when `run-id` is exactly that owner, record the release on the issue so it settles that claim (a late `emit` from it is refused), then strip `sdlc:wip` only. Refuse and write nothing on any doubt: another owner, no provable owner, an unreadable record, no lock, a closed item. Never parks. |
 | `advance <issue> <stage>` | dispatcher-side stage swap (the conflict bounce), validated against the stage graph, verify-before-write. |
 | `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write; refuses an issue that is neither by a trusted author nor vouched, is on `sdlc:hold`, or carries `sdlc:shipped`. |
 | `park <issue> <reason>` | `sdlc:needs-human` + comment (multi-stage, stalled worker, pass cap). |

@@ -43,11 +43,11 @@ author, a missing or unrecognised value) is untrusted: unknown trust is untruste
   so the label is itself the trusted signal: a human adds it after reading the issue, and
   automation never does. Vouching covers the issue's title and body, never its comments.
 - **Comments.** Every marker parser in the CLI — `sdlc:claim`, `sdlc:emit`, the legacy
-  `ADVANCE`/`BOUNCE`/`PARK`/`CONTINUE` lines, `sdlc-dispatch: reaped`, the conflict-nudge
-  dedupe — ignores a comment whose author is untrusted, so a stranger cannot forge a claim, an
-  outcome or a reap. `sdlc thread` prints each comment's author and trust and withholds the text
-  of an untrusted one; only a comment it marks `trusted` can sanction a decision the prompts
-  reserve for a human.
+  `ADVANCE`/`BOUNCE`/`PARK`/`CONTINUE` lines, `sdlc-dispatch: reaped`,
+  `sdlc-dispatch: released`, the conflict-nudge dedupe — ignores a comment whose author is
+  untrusted, so a stranger cannot forge a claim, an outcome, a reap or a release. `sdlc thread`
+  prints each comment's author and trust and withholds the text of an untrusted one; only a
+  comment it marks `trusted` can sanction a decision the prompts reserve for a human.
 - **Where it is read.** The snapshot's GraphQL pass (§6) carries each open issue's
   `authorAssociation` at no extra call; single-issue checks (`claim <n>`, `stage-repair`,
   `thread`) read REST `author_association`; comments come from `gh issue view --json comments`,
@@ -64,17 +64,27 @@ append-only, a **claim-verify** ritual resolves contention:
 > issue is newer than the **settled/live boundary** and predates yours (or ties with a
 > lexicographically lower run-id), you lost the race — leave the label and the winner's claim
 > untouched, delete nothing, and go pick the next eligible item. Only the losing worker's own
-> claim comment may be edited, to note `(superseded)`.
+> claim comment may be edited, to note `(superseded)`; a superseded claim is never live.
 
 **The boundary** is the issue's most recent `sdlc:wip` *unlabeled* timeline event (every outcome
-EMIT removes `sdlc:wip`, and a reaper strip correctly invalidates earlier claims), with the
-`sdlc:emit` marker comment as the fallback boundary signal when the timeline is unavailable.
+EMIT removes `sdlc:wip`, and a reaper strip or an owner-scoped release correctly invalidates
+earlier claims), with the trusted settle-marker comments — `sdlc:emit`, the legacy outcome
+lines, `sdlc-dispatch: reaped`, `sdlc-dispatch: released` — as the fallback boundary signal when
+the timeline is unavailable.
 
-**Age and owner for the reaper** come from the newest `sdlc:claim` comment's server timestamp and
-run-id — never `updatedAt` (any comment resets it). A bare `sdlc:wip` label with no claim comment
-is aged by its `labeled` event in the issue timeline
-(`gh api repos/<owner>/<repo>/issues/<n>/timeline`); if that event can't be found, the age is
-**unprovable** — leave it and record it.
+**Owner.** The lock's owner is the claim-verify winner: the earliest trusted, non-superseded
+`sdlc:claim` after the boundary and after the last trusted settle marker, a tie going to the
+lexicographically lower run-id — exactly the run-id whose `emit` is accepted. No such claim →
+the owner is unknown, and unknown matches no run-id. `sdlc gate` and `sdlc heal` print it as
+`owner <run-id>` or `owner unknown` (also when the comments or the timeline can't be read).
+
+**Age** comes from the `sdlc:wip` `labeled` event in the issue timeline
+(`gh api repos/<owner>/<repo>/issues/<n>/timeline`) — never `updatedAt` (any comment resets
+it); if that event can't be found, the age is **unprovable** — leave it and record it. (When the
+timeline can't be read, or holds no `labeled` event for `sdlc:wip`, `sdlc gate` falls back to
+`updatedAt`, which is never earlier than the label was added: it can only delay a reap.)
+Immediately before writing, the reap re-checks
+the newest trusted `sdlc:claim` comment and skips the lock when that claim is under 2 h old.
 
 ## 5. Evidence locations
 
@@ -153,7 +163,7 @@ fallback, normative for what the op must do.
 | `in-flight <stage>` | from `sdlc lanes` | `gh issue list --label stage:<stage> --json number,title` |
 | `closed-since` | `sdlc sweep` (read-only work-list from edges; `sweep: clear` = nothing) | GraphQL over `issues(states:CLOSED)` with `blocking { number state }` and each dependent's `blockedBy` |
 | `pr-list` / `pr-state` | inside `sdlc git-maint` / `conflict-scan` | §7 |
-| `lock-age <issue>` | `sdlc gate` (LIVE / REAP / CLEAR per wip issue, timeline-aged) | newest `sdlc:claim` comment timestamp; bare label → `labeled` timeline event; else unprovable |
+| `lock-age <issue>` | `sdlc gate` (LIVE / REAP / CLEAR per wip issue, aged from the `sdlc:wip` `labeled` timeline event; each LIVE/REAP line ends `owner <run-id>` or `owner unknown`); `sdlc heal` ends each STALLED line the same way | age: the `sdlc:wip` `labeled` timeline event, else unprovable; owner: the claim-verify winner over trusted comments (§4), else unknown |
 | `claim` | `sdlc claim <issue> <run-id> <lane> --verify` (exit 1 = lost race); `sdlc claim --next <lane> <run-id>` picks + claims (`claimed #n`, or exit 1 `idle`); on a lost race it edits **only your own** claim to `(superseded)`. An explicit claim of an untrusted, unvouched issue is refused before any write (`claim refused: #<n> is by <login> (<ASSOCIATION>, untrusted) and is not sdlc:vouched`); `--next` never picks one | check §3 first; add `sdlc:wip`; post `sdlc:claim <run-id> <lane>`; claim-verify (§4) over trusted comments only |
 | `emit` | `sdlc emit <issue> <run-id> <OUTCOME> [--to <stage>] --body <text>\|--body-file <file>` — posts `sdlc:emit <run-id> <OUTCOME>` + body, validates and swaps the stage label (dropping a leftover `sdlc:shipped`), on ship's terminal ADVANCE first adds `sdlc:shipped` in its own edit (before the comment and the removes; if that add fails, as when the label is missing, it refuses with nothing written: `emit refused: could not add sdlc:shipped to #<n> (…)`), `sdlc:needs-human` on PARK, closes on CLOSE, removes `sdlc:wip`; refuses if the run-id doesn't own the live claim | post the comment **with the marker line first**, then the label math by hand; on ship's terminal ADVANCE add `sdlc:shipped` before the comment, and stop if that fails |
 | `comment` | `sdlc comment <issue> <file>` | `gh issue comment <n> --body-file <file>` |
@@ -162,7 +172,8 @@ fallback, normative for what the op must do.
 | `file` | — | `gh issue create --title … --body-file … --label stage:intake` |
 | `close` | `sdlc emit … CLOSE` | `gh issue close <n> --comment …` |
 | `pr-open` | — | §7 |
-| `reap` | `sdlc gate --reap` (re-verifies each stale lock against live data before writing) | re-fetch the newest claim; still ≥ 2 h → remove `sdlc:wip` only and comment `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane.` |
+| `reap` | `sdlc gate --reap` (re-verifies each stale lock against live data before writing; removes `sdlc:wip`, then comments `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane. Its worktree is left in place for reuse.`) | re-fetch the newest trusted claim; still ≥ 2 h → remove `sdlc:wip` only and comment `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane.` |
+| `release` | `sdlc release <issue> <run-id>` — re-reads the issue, its timeline and its comments; only when the issue is open, carries `sdlc:wip` and `<run-id>` is exactly the owner (§4), comments `sdlc-dispatch: released sdlc:wip lock owned by <run-id> (owner-scoped release; that claim is settled). Item re-enters its lane unless parked. Its worktree is left in place for reuse.`, then removes `sdlc:wip` (`released: removed sdlc:wip from #<n> (owner <run-id>)`); anything else, including a failed read, refuses with nothing written (`release refused: …`) | re-read labels, timeline and comments; owner per §4 from trusted comments only; exactly your run-id → post the `sdlc-dispatch: released …` comment first, then `gh issue edit <n> --remove-label sdlc:wip`; anything else or any doubt → write nothing |
 | `advance` | `sdlc advance <issue> <stage>` (drops a leftover `sdlc:shipped`) | re-read labels, then swap; remove `sdlc:shipped` if present |
 | `stage-repair` | `sdlc stage-repair <issue>` for each issue on the lanes report's `enrol` line: re-reads labels and author trust, then adds `stage:intake` (`stage-repair: #<n> added stage:intake`); already staged → `stage-repair: #<n> skipped — already stage:<s> …`; refuses an untrusted unvouched, held, shipped (`sdlc:shipped`), multi-stage or closed issue or a PR (`stage-repair refused: …`) | re-read labels and `author_association`; trusted or vouched, not `sdlc:hold`, not `sdlc:shipped`, zero stage labels → `gh issue edit <n> --add-label stage:intake` |
 | `park` | — | `gh issue edit <n> --add-label sdlc:needs-human` + `sdlc-dispatch: …` comment |
@@ -178,9 +189,11 @@ the focused form (`focus.md`): only the `=== lanes ===` eligibility is filtered 
 `focus #N: …` verdict line; every other section stays global (`sdlc lanes --issue <N>` is the
 matching re-query). `sdlc node-modules [--apply]` is the Step 0a shared-install refresh on its
 own. `sdlc heal <lane>` with no
-issue auto-discovers every `stage:<lane>` + `sdlc:wip` straggler after the workers return.
-`sdlc digest` prints depths, parked/hold lists, and the arrivals/departures delta vs the last
-cycle. `sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
+issue auto-discovers every `stage:<lane>` + `sdlc:wip` straggler after the workers return, each
+with its owner; `sdlc release <issue> <run-id>` then frees the dispatcher's own stalled or
+capped worker's lock at any age (self-heal and the pass caps). `sdlc digest` prints depths,
+parked/hold lists, and the arrivals/departures delta vs the last cycle.
+`sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
 worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue worktree at
 `<WORKTREE_ROOT>/<issue>` and junctions its `node_modules` to the main checkout's install.
 `sdlc mint`, `maint-lock`, `maint-release` bind the runtime-side machine lock

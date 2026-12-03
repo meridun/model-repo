@@ -114,10 +114,13 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    append-only server-timestamped record needs the binding's claim-verify ritual; a
    compare-and-swap write collapses it to one conditional write. Either way, the boundary
    between "settled" and "live" claims is a machine-visible event the binding names (every
-   outcome EMIT releases the lock, and a reaper strip correctly invalidates earlier claims).
+   outcome EMIT releases the lock, and a reaper strip or a dispatcher release correctly
+   invalidates earlier claims).
 
    The lock is machine-owned and volatile; the dispatcher's reaper may strip it, and it re-checks
-   the claim's owner + age immediately before doing so.
+   the claim's owner + age immediately before doing so. The dispatcher may also `release` its own
+   cycle's stalled or capped worker's lock at any age, only while that worker's run-id still owns
+   the live claim; a released worker's later EMIT is refused.
 2. **WORK** — per the lane file, with these constraints:
    - **Never delegate — do all work inline, yourself.** No subagents (in an async harness they run
      detached; the worker yields and nothing resumes it — the item strands under `sdlc:wip`), no
