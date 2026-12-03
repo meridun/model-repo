@@ -2988,7 +2988,20 @@ export function mainCheckoutRoot(git, root) {
  * relative answer from the process cwd, not from `root`. Anything else fails:
  * a throw, empty or multi-line output, a relative path, and — as an unsupported
  * layout — an absolute common dir not named `.git` (separate git dir,
- * submodule `.git/modules/<x>`, bare repo). Pure apart from the injected `git`.
+ * submodule `.git/modules/<x>`, bare repo).
+ *
+ * Cross-check (#64): `git rev-parse --path-format=absolute --git-dir
+ * --show-toplevel` must then print exactly two non-empty absolute lines. When the
+ * git dir is the common dir (run from the main checkout), the top level must be
+ * the common dir's parent — this refuses a separate git dir that is itself named
+ * `.git` and lives outside its checkout. Otherwise (run from a linked worktree)
+ * the git dir must be `<common dir>/worktrees/<name>`. Paths compare after
+ * `resolve`, case-insensitively on win32 and exactly elsewhere. A throw (a bare
+ * repo has no top level) or any other output fails. Known limit: from a linked
+ * worktree of such a separate git dir, git itself names the dir's parent as the
+ * main worktree, so no git-only probe detects it; that case still resolves to
+ * the wrong root (the sweep then matches nothing — a miss, never a wrong
+ * removal). Pure apart from the injected `git`.
  *
  * @param {(args:string[])=>string} git
  * @param {string} platform `process.platform`-style; injectable for tests
@@ -3009,9 +3022,10 @@ export function resolveMainCheckout(git, platform = process.platform) {
   if (lines.length !== 1) {
     return { error: `unexpected git rev-parse --git-common-dir output ${shown}` };
   }
+  const isAbsolute = (s) =>
+    win ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(s) : s.startsWith('/');
   const dir = lines[0].trim();
-  const absolute = win ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(dir) : dir.startsWith('/');
-  if (!absolute) {
+  if (!isAbsolute(dir)) {
     return { error: `git rev-parse --git-common-dir is not an absolute path: ${shown}` };
   }
   const resolved = p.resolve(dir);
@@ -3021,6 +3035,39 @@ export function resolveMainCheckout(git, platform = process.platform) {
       error:
         `unsupported layout: git common dir ${dir} is not <main checkout>/.git ` +
         '(separate git dir, submodule or bare repo)',
+    };
+  }
+  // Cross-check (#64): a separate git dir that is itself named `.git` passes the
+  // basename test above, so prove the parent really is the checkout.
+  const PROBE = 'git rev-parse --git-dir --show-toplevel';
+  let probe;
+  try {
+    probe = String(git(['rev-parse', '--path-format=absolute', '--git-dir', '--show-toplevel']) ?? '');
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    return { error: `${PROBE} failed: ${why}` };
+  }
+  const pair = probe.split(/\r?\n/).map((l) => l.trim()).filter((l) => l !== '');
+  if (pair.length !== 2 || !pair.every(isAbsolute)) {
+    return { error: `unexpected ${PROBE} output ${JSON.stringify(probe.trim().slice(0, 160))}` };
+  }
+  const key = (s) => (win ? p.resolve(s).toLowerCase() : p.resolve(s));
+  const [gitDir, top] = pair;
+  if (key(gitDir) === key(resolved)) {
+    // Main worktree: its top level must be the common dir's parent.
+    if (key(top) !== key(main)) {
+      return {
+        error:
+          `unsupported layout: git common dir ${dir} is not <main checkout>/.git ` +
+          `(work tree ${top} is elsewhere: separate git dir)`,
+      };
+    }
+  } else if (key(p.dirname(gitDir)) !== key(p.join(resolved, 'worktrees'))) {
+    // Linked worktree: its git dir must be <common dir>/worktrees/<name>.
+    return {
+      error:
+        `unsupported layout: git dir ${gitDir} is neither the common dir ${dir} ` +
+        'nor under its worktrees/ directory',
     };
   }
   return { root: main };
