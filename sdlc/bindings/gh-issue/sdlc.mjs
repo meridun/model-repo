@@ -203,6 +203,57 @@ export function formatRefusal(err) {
   ];
 }
 
+/** Fixed greppable token on every unexpected-failure line, distinct from a refusal. */
+export const ERROR_TAG = 'SDLC-ERROR';
+
+/** Exit code for an unexpected failure: 1 is a refusal (and some reports), 2 is dup-check candidates. */
+export const ERROR_EXIT_CODE = 70;
+
+/** Remediation for an unexpected (non-SdlcError) failure. */
+export const DEFAULT_ERROR_NEXT =
+  'an unexpected CLI failure, not a refusal: retry once; if it persists, re-run with SDLC_DEBUG=1 for the stack and report it; never hand-edit labels or comments to work around it.';
+
+/**
+ * Render an unexpected (non-SdlcError) failure as the top-level handler's
+ * stderr lines. Pure and never throws (it runs in the last-chance handler).
+ * Every line of the message is tagged; the last tagged line is the fixed
+ * `next:` remediation. With `debug`, the error's stack follows untagged
+ * (opt-in operator output).
+ * @param {unknown} err
+ * @param {{debug?: boolean}} [opts]
+ * @returns {string[]}
+ */
+export function formatFailure(err, { debug = false } = {}) {
+  let message = '';
+  let stack = null;
+  try {
+    if (err instanceof Error) {
+      message = typeof err.message === 'string' && err.message ? err.message : String(err.name ?? '');
+      stack = typeof err.stack === 'string' && err.stack ? err.stack : null;
+    } else if (err !== undefined && err !== null) {
+      message = String(err);
+    }
+  } catch {
+    message = 'non-Error value thrown';
+  }
+  if (!message) message = 'unknown error';
+  return [
+    ...message.split(/\r\n|\n|\r/).map((line) => `sdlc: ${ERROR_TAG} ${line}`),
+    `sdlc: ${ERROR_TAG} next: ${DEFAULT_ERROR_NEXT}`,
+    ...(debug && stack !== null ? stack.split(/\r\n|\n|\r/) : []),
+  ];
+}
+
+/**
+ * Whether the stack is opted in: SDLC_DEBUG set non-empty and not `0`. Pure.
+ * @param {Record<string, string|undefined>|undefined} env
+ * @returns {boolean}
+ */
+export function isDebugEnabled(env) {
+  const value = env?.SDLC_DEBUG;
+  return typeof value === 'string' && value !== '' && value !== '0';
+}
+
 const NEXT_PICK_LISTED = 're-run with one of the listed values.';
 const NEXT_CORRUPT_STAGE =
   "corrupt pipeline state: stop and report it; the dispatcher's stage repair owns stage labels, so do not hand-edit them.";
@@ -3840,6 +3891,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       for (const line of formatRefusal(err)) console.error(line);
       process.exit(1);
     }
-    throw err;
+    // Anything else is the CLI breaking, not refusing: tagged lines, exit 70.
+    for (const line of formatFailure(err, { debug: isDebugEnabled(process.env) })) {
+      console.error(line);
+    }
+    process.exitCode = ERROR_EXIT_CODE;
   }
 }
