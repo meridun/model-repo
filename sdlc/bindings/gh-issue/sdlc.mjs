@@ -737,7 +737,7 @@ export function findOpenMarkers(body, sectionNames) {
   const texts = new Map(names.map((n) => [n, []]));
   let current = null;
   for (const line of lines) {
-    const trimmed = line.replace(/\s+$/, '');
+    const trimmed = line.trimEnd();
     const heading = /^ {0,3}## (.*)$/.exec(trimmed);
     if (heading && texts.has(heading[1])) {
       current = heading[1];
