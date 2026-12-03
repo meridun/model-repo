@@ -53,6 +53,7 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 | `PASS_DURATION_CAP_MIN` | `45` | dispatch: minutes one worker pass may run before it is stopped |
 | `CYCLE_TOKEN_CAP` | `500000` | dispatch: token total after which a cycle spawns no worker |
 | `TOKEN_TOOL` | `vtk`, transparent-wrapper mode — never prefix it (see `docs/Development_TokenTools.md`); commands run unwrapped where it is absent | shell-output compactor and its mode (explicit-prefix / transparent-wrapper — see `.github/agents/sdlc-worker.agent.md`) |
+| `TELEMETRY_ENV` | | dispatch: where the dispatcher's launch environment enables Claude Code telemetry, and the static resource tag it sets (variable list in `docs/Development_SdlcAdoption.md`); never the secret itself. Unbound → no telemetry, and the digest says `telemetry: off`. Prompt, response and tool content stay redacted; never bind a content-logging variable |
 
 ## Variation points (`docs/Development_SdlcComposability.md`)
 
