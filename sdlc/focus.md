@@ -5,7 +5,9 @@
 run manually, on request, to push one issue through consecutive lanes in one sitting. Everything
 the dispatcher does — maintenance, machine lock, wip gate and reaping, dependency passes,
 stage-marker integrity, per-lane model routing, background workers, self-heal, digest — happens
-exactly as in a normal cycle. Only the candidate lists differ.
+exactly as in a normal cycle. Only the candidate lists differ. An attended session, where a
+human is present and an agent session dispatches, runs focused cycles under
+[`attended.md`](attended.md).
 
 **Why it chains.** `dispatch.md` already re-runs a lane serially when an earlier worker in the
 same cycle ADVANCEd an item into it, and never runs the same lane twice in one cycle. With the

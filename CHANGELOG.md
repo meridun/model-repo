@@ -57,6 +57,11 @@ convention are in
   checkout is refused as an unsupported layout instead of resolving to the wrong root. Run from a
   linked worktree of such a repo, git hides the layout; that case is documented in the gh-issue
   binding (a miss, never a wrong removal).
+- Attended-dispatch runbook (#70). A new core file, `sdlc/attended.md`, is the operating
+  procedure for a human-present session in which an agent acts as the dispatcher: what belongs to
+  the human, the session-start check, a maintenance cycle, running one issue with `focus.md`, the
+  checks after each worker, the queued gate, answering a PARK, the digest, and building a held
+  issue by hand, ending in a pasteable prompt. Each request can run in a fresh session.
 
 ### Porting notes
 
@@ -64,6 +69,7 @@ convention are in
   `<repo>` is the main checkout's directory name: the CLI derives the root that way and takes no
   override (#36). Other bindings are unchanged. New optional keys `PASS_TOKEN_CAP`,
   `PASS_DURATION_CAP_MIN` and `CYCLE_TOKEN_CAP` (#18); unbound, that cap is not applied.
+  Attended runbook (#70): none; `sdlc/attended.md` uses existing keys only.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -75,6 +81,8 @@ convention are in
   still locked after the one resume, parks and then `release`s the lock instead of `reap`ing
   it; the pass token and duration caps release the same way; the cycle cap parks and releases
   nothing. The bindings contract gains the dispatcher op `release <issue> <run-id>`.
+  Attended runbook (#70): none; workers and `dispatch.md` are unchanged, and `focus.md` and
+  `sdlc/README.md` gain a pointer to `sdlc/attended.md`.
   Shipped marker (#61): ship's terminal ADVANCE also adds `sdlc:shipped`; Step 0b skips a
   stage-less issue that carries it; the core README and the bindings contract name the marker
   for collapsed-tail bindings.
@@ -128,6 +136,7 @@ convention are in
   level is not the common dir's parent or a linked worktree's git dir is not under
   `<common dir>/worktrees/`; a bare repo named `.git` now fails that probe. A fork that adapted
   `resolveMainCheckout` ports the extra probe; test fakes for it must answer the new call.
+  Attended runbook (#70): none.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -158,7 +167,8 @@ convention are in
   `gate` lines exactly must allow the new `owner …` suffix. Preview (#44): not breaking for the
   pipeline, since `cycle-prep --apply` passes the flag through; a fork that calls bare
   `sdlc git-maint` from its own scripts must add `--apply` to keep pruning branches and updating
-  the default branch.
+  the default branch. Attended runbook (#70): not breaking; forks copy one new core file,
+  `sdlc/attended.md`.
 
 ## v0.1.0
 
