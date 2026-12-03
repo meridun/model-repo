@@ -29,6 +29,11 @@ import {
   planAdvance,
   planEmit,
   EMIT_OUTCOMES,
+  CLARIFICATION_PREFIX,
+  MARKER_GATED_SECTIONS,
+  stripFencedBlocks,
+  stripCodeSpans,
+  findOpenMarkers,
   summarizeBounces,
   runSdlc,
   stagesOf,
@@ -404,6 +409,157 @@ describe('planEmit', () => {
   });
 });
 
+describe('findOpenMarkers / code stripping (#46)', () => {
+  const M = `${CLARIFICATION_PREFIX} Which one? Recommended: this one.]`;
+  const INTAKE = MARKER_GATED_SECTIONS.intake;
+  const DESIGN = MARKER_GATED_SECTIONS.design;
+  const body = (reqs, extra = '') =>
+    `Author text.\n\n## Requirements\n${reqs}\n\n## Acceptance criteria\n- [ ] ok\n${extra}`;
+
+  it('the gated section lists follow the #29 gate', () => {
+    assert.equal(CLARIFICATION_PREFIX, '[NEEDS CLARIFICATION:');
+    assert.deepEqual([...INTAKE], ['Requirements', 'Acceptance criteria']);
+    assert.deepEqual([...DESIGN], ['Requirements', 'Acceptance criteria', 'Implementation plan']);
+    assert.ok(Object.isFrozen(MARKER_GATED_SECTIONS));
+  });
+
+  it('a prefix in plain prose in a checked section is one hit', () => {
+    assert.deepEqual(findOpenMarkers(body(`Some prose ${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+  });
+
+  it('counts per section and sums a repeated heading', () => {
+    const b = `## Requirements\n${M} ${M}\n\n## Acceptance criteria\n${M}\n\n## Requirements\n${M}\n`;
+    assert.deepEqual(findOpenMarkers(b, INTAKE), [
+      { section: 'Requirements', count: 3 },
+      { section: 'Acceptance criteria', count: 1 },
+    ]);
+  });
+
+  it('a prefix inside a single-backtick span is a mention', () => {
+    assert.deepEqual(findOpenMarkers(body(`Quote \`${M}\` here.`), INTAKE), []);
+  });
+
+  it('a prefix inside a multi-backtick span (holding a single backtick) is a mention', () => {
+    assert.deepEqual(findOpenMarkers(body(`Quote \`\` a \` b ${M} \`\` here.`), INTAKE), []);
+  });
+
+  it('a prefix inside a backtick fence or a tilde fence is a mention', () => {
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`text\n${M}\n\`\`\``), INTAKE), []);
+    assert.deepEqual(findOpenMarkers(body(`~~~\n${M}\n~~~`), INTAKE), []);
+  });
+
+  it('an unmatched backtick before a plain-prose prefix hides nothing', () => {
+    assert.deepEqual(findOpenMarkers(body(`A stray \` backtick then ${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+    // A run of two with only a run of one later: no closer, still literal.
+    assert.deepEqual(findOpenMarkers(body(`x \`\` y ${M} z \``), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+  });
+
+  it('a prefix after a closed fence is refused; after an unclosed fence it is not', () => {
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`\ncode\n\`\`\`\n${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`\ncode\n${M}`), INTAKE), []);
+  });
+
+  it('a fence closes only on the same character at least as long', () => {
+    // Longer closer closes.
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`\ncode\n\`\`\`\`\`\n${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+    // Shorter closer does not close: the marker stays inside the open fence.
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`\`\ncode\n\`\`\`\n${M}`), INTAKE), []);
+    // Other character does not close.
+    assert.deepEqual(findOpenMarkers(body(`~~~\ncode\n\`\`\`\n${M}`), INTAKE), []);
+    // A closer with trailing text is not a closer.
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`\ncode\n\`\`\` x\n${M}`), INTAKE), []);
+  });
+
+  it('a backtick fence whose info string holds a backtick is not a fence', () => {
+    assert.deepEqual(findOpenMarkers(body(`\`\`\`a\`b\n${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+  });
+
+  it('a fence indented 4 or more spaces is not recognised (errs to refusal)', () => {
+    // Blank lines keep the two runs in separate paragraphs, so they cannot pair as a span.
+    assert.deepEqual(findOpenMarkers(body(`    \`\`\`\n\n${M}\n\n    \`\`\``), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+  });
+
+  it('a fence keeps later headings in place (a heading inside a fence is not a heading)', () => {
+    const b = `## Requirements\n\`\`\`\n## Implementation plan\n\`\`\`\n${M}\n`;
+    assert.deepEqual(findOpenMarkers(b, INTAKE), [{ section: 'Requirements', count: 1 }]);
+    assert.equal(stripFencedBlocks('a\n```\nb\n```\nc').split('\n').length, 5);
+  });
+
+  it('a prefix only in author text or an unchecked section is not counted', () => {
+    assert.deepEqual(findOpenMarkers(`Author ${M}\n\n## Requirements\nfine\n`, INTAKE), []);
+    assert.deepEqual(findOpenMarkers(body('fine', `\n## Notes\n${M}\n`), DESIGN), []);
+  });
+
+  it('Implementation plan counts on the design list, not the intake list', () => {
+    const b = body('fine', `\n## Implementation plan\nStep ${M}\n`);
+    assert.deepEqual(findOpenMarkers(b, INTAKE), []);
+    assert.deepEqual(findOpenMarkers(b, DESIGN), [{ section: 'Implementation plan', count: 1 }]);
+  });
+
+  it('a ### subheading does not end a section; a # or ## heading does', () => {
+    assert.deepEqual(findOpenMarkers(body(`### Sub\n${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+    assert.deepEqual(findOpenMarkers(`## Requirements\nok\n# Top\n${M}\n`, INTAKE), []);
+  });
+
+  it('a heading must match exactly (trailing whitespace trimmed, up to 3 spaces indent)', () => {
+    assert.deepEqual(findOpenMarkers(`   ## Requirements   \n${M}\n`, INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+    assert.deepEqual(findOpenMarkers(`## Requirements extra\n${M}\n`, INTAKE), []);
+    assert.deepEqual(findOpenMarkers(`    ## Requirements\n${M}\n`, INTAKE), []);
+  });
+
+  it('a stray backtick does not pair across a blank line to hide a prose marker', () => {
+    const reqs = `One stray \` here.\n\n${M} and later \`code\`.`;
+    assert.deepEqual(findOpenMarkers(body(reqs), INTAKE), [{ section: 'Requirements', count: 1 }]);
+    assert.equal(stripCodeSpans('a ` b\n\nc ` d'), 'a ` b\n\nc ` d');
+    assert.equal(stripCodeSpans('a `x` b ``y`z`` c'), 'a  b  c');
+  });
+
+  it('an indented 4-space line is prose, not code (owner-specified)', () => {
+    assert.deepEqual(findOpenMarkers(body(`    ${M}`), INTAKE), [
+      { section: 'Requirements', count: 1 },
+    ]);
+  });
+
+  it('handles CRLF bodies', () => {
+    const b = body(`\`\`\`\n${M}\n\`\`\`\n${M}`).replace(/\n/g, '\r\n');
+    assert.deepEqual(findOpenMarkers(b, INTAKE), [{ section: 'Requirements', count: 1 }]);
+  });
+
+  it('an empty or null body returns []', () => {
+    assert.deepEqual(findOpenMarkers('', INTAKE), []);
+    assert.deepEqual(findOpenMarkers(null, INTAKE), []);
+    assert.deepEqual(findOpenMarkers(undefined, DESIGN), []);
+  });
+
+  it("this issue's own body passes the guard for intake and design", () => {
+    const fixture = fs.readFileSync(
+      path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'issue-46-body.md'),
+      'utf8',
+    );
+    assert.ok(fixture.includes(CLARIFICATION_PREFIX), 'fixture must quote the prefix');
+    assert.deepEqual(findOpenMarkers(fixture, INTAKE), []);
+    assert.deepEqual(findOpenMarkers(fixture, DESIGN), []);
+  });
+});
+
 describe('summarizeBounces (bounce cap)', () => {
   const bounce = (runId, to, createdAt) => ({
     body: `sdlc:emit ${runId} BOUNCE → stage:${to}`,
@@ -701,6 +857,96 @@ describe('runSdlc emit', () => {
       () => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'verify'], { gh, log: () => {} }),
       /no live sdlc:claim/,
     );
+  });
+
+  describe('clarification-marker guard (#46)', () => {
+    const BODY_KEY = 'issue view 609 --json body --jq .body';
+    const M = `${CLARIFICATION_PREFIX} Which one? Recommended: this one.]`;
+    const claimFor = (lane) => JSON.stringify(trusted([
+      { body: `sdlc:claim run-a ${lane}`, createdAt: '2026-07-09T12:00:00Z' },
+    ]));
+    const proseReqs = `Author.\n\n## Requirements\nProse ${M}\n\n## Acceptance criteria\n- [ ] ok\n`;
+    const spanReqs = `Author.\n\n## Requirements\nQuote \`${M}\`\n\n## Acceptance criteria\n- [ ] ok\n`;
+    const planOnly = `Author.\n\n## Requirements\nok\n\n## Implementation plan\nStep ${M}\n`;
+    const setup = (lane, body) => fakeExec({
+      [COMMENTS_KEY]: claimFor(lane),
+      [LABELS_KEY]: `stage:${lane}\nsdlc:wip\n`,
+      [BODY_KEY]: body,
+    });
+    const catchErr = (fn) => {
+      try {
+        fn();
+      } catch (err) {
+        return err;
+      }
+      return assert.fail('expected a throw');
+    };
+
+    it('refuses an intake ADVANCE on a prose marker, with nothing written', () => {
+      const gh = setup('intake', proseReqs);
+      const err = catchErr(() =>
+        runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design', '--body', 'x'], { gh, log: () => {} }));
+      assert.ok(err instanceof SdlcError, String(err));
+      assert.match(err.message, /^emit refused: #609 has open clarification markers \(## Requirements: 1\)/);
+      const lines = formatRefusal(err);
+      assert.ok(lines[0].startsWith(`sdlc: ${REFUSAL_TAG} emit refused`));
+      assert.match(lines.at(-1), new RegExp(`^sdlc: ${REFUSAL_TAG} next: .*PARK`));
+      assert.equal(writesOf(gh.calls).length, 0);
+    });
+
+    it('allows an intake ADVANCE when the marker is only in a code span', () => {
+      const gh = setup('intake', spanReqs);
+      runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design'], { gh, log: () => {} });
+      const writes = writesOf(gh.calls);
+      assert.equal(writes[0][1], 'comment');
+      assert.equal(writes[1][1], 'edit');
+    });
+
+    it('design ADVANCE refuses on a marker in Implementation plan; intake ADVANCE does not', () => {
+      const design = setup('design', planOnly);
+      throwsSdlc(
+        () => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'queued'], { gh: design, log: () => {} }),
+        /## Implementation plan: 1/,
+      );
+      assert.equal(writesOf(design.calls).length, 0);
+
+      const intake = setup('intake', planOnly);
+      runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design'], { gh: intake, log: () => {} });
+      assert.equal(writesOf(intake.calls).length, 2);
+    });
+
+    it('a marker only in the author text does not refuse', () => {
+      const gh = setup('intake', `Author ${M}\n\n## Requirements\nok\n`);
+      runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design'], { gh, log: () => {} });
+      assert.equal(writesOf(gh.calls).length, 2);
+    });
+
+    for (const lane of ['intake', 'design']) {
+      for (const [outcome, extra] of [
+        ['PARK', []], ['BOUNCE', ['--to', 'intake']], ['CLOSE', []], ['CONTINUE', []],
+      ]) {
+        if (lane === 'intake' && outcome === 'BOUNCE') continue; // intake → intake is no transition
+        it(`${outcome} from ${lane} is never refused by the guard`, () => {
+          const gh = setup(lane, proseReqs);
+          runSdlc(['emit', '609', 'run-a', outcome, ...extra], { gh, log: () => {} });
+          assert.ok(writesOf(gh.calls).some((c) => c[1] === 'comment'));
+        });
+      }
+    }
+
+    it('a PARK on an issue with no stage label reads no stage and no body', () => {
+      const gh = fakeExec({ [COMMENTS_KEY]: claimFor('intake'), [LABELS_KEY]: 'sdlc:wip\n' });
+      runSdlc(['emit', '609', 'run-a', 'PARK'], { gh, log: () => {} });
+      assert.ok(!gh.calls.some((c) => c.includes('body') && c.includes('--json')));
+      assert.equal(writesOf(gh.calls).length, 2);
+    });
+
+    it('ADVANCE from build makes no body read and is not refused', () => {
+      const gh = setup('build', proseReqs);
+      runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'verify'], { gh, log: () => {} });
+      assert.ok(!gh.calls.some((c) => c.includes('body') && c.includes('--json')));
+      assert.equal(writesOf(gh.calls).length, 2);
+    });
   });
 
   describe('formatRefusal (#31)', () => {

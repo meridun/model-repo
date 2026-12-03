@@ -607,6 +607,160 @@ export function planEmit(labelNames, outcome, toStage) {
   return { removeLabels: wipRemove, addLabels: [], close: true };
 }
 
+/** The literal prefix of the canonical clarification marker (sdlc/README.md, #29). */
+export const CLARIFICATION_PREFIX = '[NEEDS CLARIFICATION:';
+
+/**
+ * The body sections whose open clarification markers block an ADVANCE, per
+ * lane (#29 gate, enforced by `emit` since #46). Every other lane is
+ * grandfathered and never checked.
+ */
+export const MARKER_GATED_SECTIONS = Object.freeze({
+  intake: Object.freeze(['Requirements', 'Acceptance criteria']),
+  design: Object.freeze(['Requirements', 'Acceptance criteria', 'Implementation plan']),
+});
+
+/**
+ * Blank out fenced code blocks (#46), keeping the line count so later headings
+ * stay in place. Pure. A fence opens on a line with ≤3 spaces of indent and 3+
+ * backticks or tildes (a backtick fence's info string may hold no backtick),
+ * and closes on a line with ≤3 spaces of indent, a run of the same character
+ * at least as long, and nothing else but whitespace. An unclosed fence runs to
+ * the end. Fence lines are blanked too. A fence indented 4+ spaces is not
+ * recognised: it reads as prose, erring toward a refusal.
+ */
+export function stripFencedBlocks(text) {
+  const lines = String(text ?? '').split('\n');
+  let fence = null; // { ch, len } while inside a block
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (fence) {
+      const close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (close && close[1][0] === fence.ch && close[1].length >= fence.len) fence = null;
+      lines[i] = '';
+      continue;
+    }
+    const open = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (open && !(open[1][0] === '`' && open[2].includes('`'))) {
+      fence = { ch: open[1][0], len: open[1].length };
+      lines[i] = '';
+    }
+  }
+  return lines.join('\n');
+}
+
+/**
+ * Remove inline code spans (#46), delimiters included, within each paragraph
+ * (a maximal run of non-blank lines — a span never crosses a block boundary).
+ * Pure. A run of N backticks closes only at the next run of exactly N; a run
+ * with no such closer is literal text and hides nothing. Backslash escapes are
+ * not modelled.
+ */
+export function stripCodeSpans(text) {
+  const stripParagraph = (p) => {
+    let out = '';
+    let i = 0;
+    while (i < p.length) {
+      if (p[i] !== '`') {
+        out += p[i++];
+        continue;
+      }
+      let j = i;
+      while (p[j] === '`') j++;
+      const n = j - i;
+      // Find the next run of exactly n backticks.
+      let k = j;
+      let closeEnd = -1;
+      while (k < p.length) {
+        if (p[k] !== '`') {
+          k++;
+          continue;
+        }
+        let m = k;
+        while (p[m] === '`') m++;
+        if (m - k === n) {
+          closeEnd = m;
+          break;
+        }
+        k = m;
+      }
+      if (closeEnd < 0) {
+        out += p.slice(i, j); // unmatched run: literal
+        i = j;
+      } else {
+        i = closeEnd;
+      }
+    }
+    return out;
+  };
+  const lines = String(text ?? '').split('\n');
+  const out = [];
+  let para = [];
+  const flush = () => {
+    if (para.length) out.push(...stripParagraph(para.join('\n')).split('\n'));
+    para = [];
+  };
+  for (const line of lines) {
+    if (/^\s*$/.test(line)) {
+      flush();
+      out.push(line);
+    } else {
+      para.push(line);
+    }
+  }
+  flush();
+  return out.join('\n');
+}
+
+/**
+ * Find open clarification markers in the named `## <name>` sections of an
+ * issue body — the #29 gate that `emit` enforces for intake and design
+ * ADVANCEs (#46). Pure.
+ *
+ * Fenced blocks are stripped over the whole body first (so a heading inside a
+ * fence is not a heading); then each named section — from a line exactly
+ * `## <name>` (≤3 spaces indent, trailing whitespace ignored) to the next `#`
+ * or `##` heading — has its inline code spans stripped per paragraph, and the
+ * literal `CLARIFICATION_PREFIX` is counted in what remains. A repeated heading
+ * is scanned each time and summed. Text above the first heading (the author
+ * text) and unnamed sections are never scanned. Indented code blocks and
+ * backslash escapes are not modelled: both read as prose, erring toward a
+ * refusal (owner's spec comment on #46).
+ *
+ * Returns `[{section, count}]` for sections with count > 0, in `sectionNames`
+ * order; `[]` for an empty or missing body.
+ */
+export function findOpenMarkers(body, sectionNames) {
+  if (!body) return [];
+  const lines = stripFencedBlocks(String(body).replace(/\r\n?/g, '\n')).split('\n');
+  const names = [...(sectionNames ?? [])];
+  const texts = new Map(names.map((n) => [n, []]));
+  let current = null;
+  for (const line of lines) {
+    const trimmed = line.replace(/\s+$/, '');
+    const heading = /^ {0,3}## (.*)$/.exec(trimmed);
+    if (heading && texts.has(heading[1])) {
+      current = heading[1];
+      texts.get(current).push([]);
+      continue;
+    }
+    if (/^ {0,3}#{1,2}(\s|$)/.test(line)) {
+      current = null;
+      continue;
+    }
+    if (current) texts.get(current).at(-1).push(line);
+  }
+  const result = [];
+  for (const name of names) {
+    let count = 0;
+    for (const chunk of texts.get(name)) {
+      count += stripCodeSpans(chunk.join('\n')).split(CLARIFICATION_PREFIX).length - 1;
+    }
+    if (count > 0) result.push({ section: name, count });
+  }
+  return result;
+}
+
 /**
  * Count an issue's prior BOUNCE emits per lane pair — the deterministic half of
  * the core's bounce cap (`sdlc/README.md` EMIT step). The *class* of a failure
@@ -2176,6 +2330,28 @@ function cmdEmit(args, { gh, log }) {
 
   const labels = fetchLabelNames(gh, issue);
   const plan = planEmit(labels, outcome, toStage);
+
+  // Clarification-marker gate (#46, enforcing #29): an intake or design
+  // ADVANCE is refused while a section that lane checks holds an open marker.
+  // It runs before any write, so the claim stays live and the run can PARK.
+  // planEmit has already validated the stage for an ADVANCE; other outcomes
+  // never read it, so a stage-less PARK still works.
+  const fromStage = outcome === 'ADVANCE' ? currentStage(labels) : null;
+  if (fromStage && Object.hasOwn(MARKER_GATED_SECTIONS, fromStage)) {
+    const issueBody = gh(['issue', 'view', issue, '--json', 'body', '--jq', '.body']);
+    const open = findOpenMarkers(issueBody, MARKER_GATED_SECTIONS[fromStage]);
+    if (open.length) {
+      const where = open.map((o) => `## ${o.section}: ${o.count}`).join(', ');
+      throw new SdlcError(
+        `emit refused: #${issue} has open clarification markers (${where}); nothing written`,
+        {
+          next: `PARK instead: sdlc emit ${issue} ${runId} PARK, with every open marker gathered `
+            + 'into one checklist comment, one item per marker with its recommended answer; '
+            + 'ADVANCE only after a trusted human answers and the markers are replaced in place.',
+        },
+      );
+    }
+  }
 
   // The marker comment precedes the label edit that releases the lock: it is
   // the completion record claim --verify keys off. If that edit then fails,
