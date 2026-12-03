@@ -112,10 +112,25 @@ in the table: transition validation against the stage graph, the claim-verify ra
 emit marker + label math, the wip gate and maintenance lock, the edge-based eligibility gate and
 derived readiness labels, the author-trust gate (§3), the trust-filtered issue thread, the
 close-sweep work-list/ack, and the whole `cycle-prep` report. Adapt
-the constants at its top (`DEFAULT_BRANCH`, `PROD_BRANCH`, `worktreeName`). Pure helpers are
+the constants at its top (`DEFAULT_BRANCH`, `PROD_BRANCH`, `worktreeRootFor`). Pure helpers are
 exported and the `gh`/`git` executors injectable, so adaptations are unit-testable without GitHub
 (`test/sdlc.test.mjs`). It resolves the repo root as three directories above itself — keep it at
 `sdlc/bindings/gh-issue/` in the adopting repo, or adjust `runSdlc`'s `root` default.
+
+**Worktree root.** The CLI takes no setting for `<WORKTREE_ROOT>`: `worktreeRootFor` derives it
+from the **main** checkout as the sibling directory `<repo>-wt`, `<repo>` being the main
+checkout's directory name. The profile's `WORKTREE_ROOT` must therefore equal `../<repo>-wt`.
+`sdlc worktree` and `sdlc worktree-sweep` resolve the main checkout strictly
+(`resolveMainCheckout`): `git rev-parse --path-format=absolute --git-common-dir` must print
+exactly one line, an absolute path whose last segment is `.git`, and the main checkout is its
+parent — the same answer from inside any issue worktree. There is no relative-path fallback.
+Anything else is a resolution failure, including the layouts this rule does not support (a
+separate git dir, a submodule's `.git/modules/<name>`, a bare repo): `worktree` refuses before
+any fetch or `worktree add`, and the sweep lists nothing, removes nothing and says why.
+`sdlc worktree <N>` takes only a canonical issue number (positive, no leading zeros) and creates
+`<WORKTREE_ROOT>/<N>`; `sdlc worktree-sweep` considers a worktree only when its resolved path is
+exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
+checkout), compared case-insensitively on Windows and exactly elsewhere.
 
 ## 9. Operation table
 
@@ -160,9 +175,10 @@ own. `sdlc heal <lane>` with no
 issue auto-discovers every `stage:<lane>` + `sdlc:wip` straggler after the workers return.
 `sdlc digest` prints depths, parked/hold lists, and the arrivals/departures delta vs the last
 cycle. `sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
-worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue worktree and
-junctions its `node_modules` to the main checkout's install. `sdlc mint`, `maint-lock`,
-`maint-release` bind the runtime-side machine lock (`dispatch.md` Step -1).
+worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue worktree at
+`<WORKTREE_ROOT>/<issue>` and junctions its `node_modules` to the main checkout's install.
+`sdlc mint`, `maint-lock`, `maint-release` bind the runtime-side machine lock
+(`dispatch.md` Step -1).
 
 ## 10. Gotchas
 

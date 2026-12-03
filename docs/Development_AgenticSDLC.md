@@ -437,9 +437,15 @@ or unknown lane labels routes to a human instead of being interpreted.
 - **`worktree-sweep` — reap what is provably done.** A tree is removed only when it is **clean**
   *and* **done** — branch gone, ancestry-merged, PR merged, or issue closed. Positive "landed"
   signals only, so a fresh unpushed branch is never swept; dirty or still-active trees are left and
-  reported; an unreadable tree is treated as dirty and fails closed. The sibling-name pattern
-  (`<WORKTREE_ROOT>/<issue#>`, digit-only suffix) is the destructive path's safety boundary — the
-  main checkout and human worktrees can never match it. Worktree creation links the shared
+  reported; an unreadable tree is treated as dirty and fails closed. The match is the destructive
+  path's safety boundary: a worktree is a candidate only when its resolved path is exactly
+  `<WORKTREE_ROOT>/<issue#>` — its parent *is* the root and its last segment is a canonical issue
+  number (positive, no leading zeros) — so the main checkout (also refused outright) and human
+  worktrees can never match. The gh-issue CLI derives the root from the main checkout as its
+  sibling `<repo>-wt`, the same from any worktree. It accepts the main checkout only when `git
+  rev-parse --path-format=absolute --git-common-dir` prints one absolute path ending in `.git`
+  (no relative fallback); anything else, including separate-git-dir, submodule and bare layouts,
+  makes `worktree` refuse and the sweep remove nothing. Worktree creation links the shared
   `node_modules` junction and the sweep unlinks it *before* removal (see
   [Concurrency variants](#per-issue-shipped-default) for why that ordering is load-bearing).
 - **Stray tolerance.** A single 0-byte untracked file — a mangled result line pasted into a shell

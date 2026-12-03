@@ -21,7 +21,7 @@ Required:
 | `WORKER_AGENT` | `sdlc-worker` | the isolated worker agent's `subagent_type` name — `.github/agents/sdlc-worker.agent.md` here; rename project-scoped (e.g. `acme-sdlc-worker`) on adoption |
 | `DEFAULT_BRANCH` | `dev` | integration branch — PRs target it, branches cut from it |
 | `PROD_BRANCH` | `main` | release branch — **off-limits** to all workers |
-| `WORKTREE_ROOT` | `../model-repo-wt` (i.e. `C:/Claude/model-repo-wt`) | where issue-scoped worktrees live (e.g. `../acme-wt`) |
+| `WORKTREE_ROOT` | `../model-repo-wt` (i.e. `C:/Claude/model-repo-wt`) | where issue-scoped worktrees live: issue N's worktree is `<WORKTREE_ROOT>/<N>` (e.g. `../acme-wt`). With `gh-issue` it must equal `../<repo>-wt`, `<repo>` being the main checkout's directory name: `sdlc.mjs` derives the root that way and takes no override |
 | `BUILD_CMD` | `none` — plain Node ESM, zero dependencies, nothing to compile or launch (see `KNOWN_ENV_LIMITS`) | build/compile/launch the software for a real run |
 | `TEST_CMD` | `node --test test/<file>.test.mjs` (the suite file covering what changed; whole suite is under a second) | targeted test run (build stage) |
 | `FULL_SUITE_CMD` | `npm run sync:claude-config:check && npm run check:meta-drift && npm run check:doc-issue-refs && npm test` — the four steps CI runs | full test suite (verify stage) |

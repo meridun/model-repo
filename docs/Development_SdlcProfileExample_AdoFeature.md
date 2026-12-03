@@ -20,7 +20,7 @@ Spec version: `model-repo v0.1.0`
 | `REPO_PATH` | per repo: `core-api`, `webapp`, `utility` checkouts |
 | `WORKER_AGENT` | `work-sdlc-worker` (`.github/agents/work-sdlc-worker.agent.md`) |
 | `DEFAULT_BRANCH` / `PROD_BRANCH` | per repo *(declare each in the real profile)* |
-| `WORKTREE_ROOT` | per repo, declared **once** and matched exactly by the sweep — e.g. `../core-api-wt/<id>` |
+| `WORKTREE_ROOT` | per repo, declared **once** and matched exactly by the sweep — e.g. `../core-api-wt` (worktrees at `../core-api-wt/<id>`) |
 | `BUILD_CMD` · `TEST_CMD` · `FULL_SUITE_CMD` · `LINT_CMD` · `SMOKE_CMD` | per repo *(declare the concrete commands in the real profile; each child PBI verifies to its own repo's bar)* |
 | `LANG_CONVENTIONS` · `INVARIANTS` · `DECISION_RECORD` · `DOCS_SINKS` | per repo / project *(declare in the real profile)* |
 | `DESIGN_ARTIFACTS` | version-controlled storyboards: real page context, affected views/states, responsiveness, accessibility |
