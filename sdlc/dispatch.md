@@ -99,8 +99,13 @@ sectioned report (`=== <section> ===` headers). **Read Steps 0/0a's results from
 don't re-run the commands.** Semantics are identical to the manual protocol in this file, which
 remains **normative for CLI-less forks** (and documents what each report section means). A
 maintenance lock held by another live run skips the git/node-modules/worktree/conflict sections without failing the
-cycle and is released at the end of the maintenance section, not at cycle end; run without
-`--apply` to preview the mutating steps.
+cycle and is released at the end of the maintenance section, not at cycle end. Run without
+`--apply` to preview: every maintenance section then reports what it would change (the
+default-branch update, the branches it would prune, the worktrees, conflict actions and labels)
+and changes nothing locally. Three things still happen in a preview: it takes and releases the
+machine lock, it fetches from `origin` with prune (remote-tracking refs only, so the reported
+prune list is exactly what `--apply` would act on), and the `gate` section still reaps stale
+`sdlc:wip` locks (verify-before-write).
 
 Because the machine lock is a directory `mkdir` under `.git/`, it cannot be taken from inside a
 git worktree (there `.git` is a file, not a directory) — run maintenance only from the main

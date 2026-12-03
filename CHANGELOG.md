@@ -45,6 +45,12 @@ convention are in
   worker's young lock, which the 2-hour reap could not; it refuses unless that run-id owns the
   live claim, and the worker's late `emit` is then refused. A claim marked `(superseded)` no
   longer counts as live.
+- `cycle-prep` previews really preview (#44). `sdlc git-maint` gains `--apply`; its bare form is
+  now a dry run that reports the default-branch update and both prune lists as `would …` lines
+  and deletes no branch and moves no local ref. `cycle-prep` passes `--apply` through, so a
+  preview no longer prunes local branches. The preview still fetches with prune (remote-tracking
+  refs only), takes and releases the machine lock, and runs the gate reap; `dispatch.md` and the
+  gh-issue binding now say so.
 
 ### Porting notes
 
@@ -105,6 +111,12 @@ convention are in
   `sdlc:claim <run-id> <lane> (superseded)` (what a lost race writes) is no longer live, so it
   can neither win a race nor `emit`. New exports `liveClaimOwner`, `isValidRunId`
   and `formatOwner`.
+  Preview (#44): `sdlc git-maint` gains `--apply`. Without it, it runs `fetch origin --prune`
+  only and logs `<default> update: would fast-forward <a>..<b>` (or `already current`,
+  `would skip (not a fast-forward)`, `skipped (<ref> unavailable)`), `would prune
+  (ancestry-merged): …|none`, `would prune (squash-merged): …` and a closing `git-maint: dry run
+  — re-run with --apply …` line. `cycle-prep --apply` passes the flag through; `cycle-prep`
+  alone no longer deletes branches or updates the default branch.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -132,7 +144,10 @@ convention are in
   call `release`, so port the gh-issue CLI and the prompts (`dispatch.md`, `README.md`)
   together. A fork on another binding that ports the new `dispatch.md` must implement the
   `release` op (`sdlc/bindings/README.md`) in its binding first. A fork that parses `heal` or
-  `gate` lines exactly must allow the new `owner …` suffix.
+  `gate` lines exactly must allow the new `owner …` suffix. Preview (#44): not breaking for the
+  pipeline, since `cycle-prep --apply` passes the flag through; a fork that calls bare
+  `sdlc git-maint` from its own scripts must add `--apply` to keep pruning branches and updating
+  the default branch.
 
 ## v0.1.0
 

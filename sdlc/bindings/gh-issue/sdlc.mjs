@@ -44,7 +44,8 @@
  *                                     issue or one on sdlc:hold or sdlc:shipped
  *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
  *                                     (each STALLED line ends `owner <run-id>` or `owner unknown`)
- *   sdlc git-maint                    fetch, ff default branch, prune ancestry/squash-merged branches, PR state
+ *   sdlc git-maint [--apply]          fetch --prune (always), ff default branch, prune ancestry/squash-merged
+ *                                     branches, PR state (dry run unless --apply)
  *   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json
  *                                     (drift-gated by a lockfile hash stamp; never inside a worktree, never npm ci)
  *   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed
@@ -3121,7 +3122,16 @@ function cmdNodeModules(args, { git, npm, log }, root) {
   return plan;
 }
 
-function cmdGitMaint(args, { git, gh, log }) {
+/**
+ * `sdlc git-maint [--apply]`. Without `--apply` it is a dry run (#44): the one
+ * side effect is `fetch origin --prune` (remote-tracking refs only, so the
+ * `[gone]` set reported is exactly the set `--apply` acts on); the default-branch
+ * update and both prune lists are reported as `would …` lines and no local ref
+ * moves. `--apply` performs the update and the deletes.
+ */
+function cmdGitMaint(args, deps) {
+  if (!args.includes('--apply')) return gitMaintDryRun(deps);
+  const { git, gh, log } = deps;
   const current = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim();
 
   git(['fetch', 'origin', '--prune']);
@@ -3183,7 +3193,90 @@ function cmdGitMaint(args, { git, gh, log }) {
   if (squashPruned.length) log(`pruned (squash-merged): ${squashPruned.join(', ')}`);
   if (leftGone.length) log(`left (gone upstream, unconfirmed): ${leftGone.join(', ')}`);
 
-  // Open-PR state (read-only, digest only).
+  logOpenPrs({ gh, log });
+}
+
+/**
+ * git-maint's preview (#44): the same reads as `--apply`, reported as `would …`
+ * lines. Issues no `branch -D`, no `pull` and no `fetch <ref>:<ref>`.
+ */
+function gitMaintDryRun({ git, gh, log }) {
+  const current = git(['rev-parse', '--abbrev-ref', 'HEAD']).trim();
+
+  git(['fetch', 'origin', '--prune']);
+
+  const tryRev = (ref) => {
+    try {
+      return git(['rev-parse', ref]).trim() || null;
+    } catch {
+      return null;
+    }
+  };
+  const remoteRef = `origin/${DEFAULT_BRANCH}`;
+  const devBefore = tryRev(DEFAULT_BRANCH);
+  const remote = tryRev(remoteRef);
+
+  // The ref the default branch would sit at after the update: prune candidates
+  // are computed against it so the preview matches what --apply would delete.
+  let mergeRef = DEFAULT_BRANCH;
+  if (!devBefore || !remote) {
+    log(`${DEFAULT_BRANCH} update: skipped (${!devBefore ? DEFAULT_BRANCH : remoteRef} unavailable)`);
+  } else if (devBefore === remote) {
+    log(`${DEFAULT_BRANCH} update: already current`);
+  } else {
+    let ff = false;
+    try {
+      git(['merge-base', '--is-ancestor', DEFAULT_BRANCH, remoteRef]); // throws if not a fast-forward
+      ff = true;
+    } catch {
+      // diverged: --apply's update would fail and leave the branch where it is
+    }
+    if (ff) {
+      log(`${DEFAULT_BRANCH} update: would fast-forward ${devBefore.slice(0, 8)}..${remote.slice(0, 8)}`);
+      mergeRef = remoteRef;
+    } else {
+      log(`${DEFAULT_BRANCH} update: would skip (not a fast-forward)`);
+    }
+  }
+
+  // Ancestry-merged candidates (same double check as --apply, minus the delete).
+  const merged = git(['branch', '--merged', mergeRef]).split(/\r?\n/);
+  const wouldPrune = [];
+  for (const b of planBranchPrune(merged, current)) {
+    try {
+      git(['merge-base', '--is-ancestor', b, mergeRef]);
+      wouldPrune.push(b);
+    } catch {
+      // not a true ancestor — would be left
+    }
+  }
+  log(`would prune (ancestry-merged): ${wouldPrune.length ? wouldPrune.join(', ') : 'none'}`);
+
+  // Squash-merged candidates (3-condition safety, read-only).
+  const wouldSquash = [];
+  const leftGone = [];
+  for (const b of parseGoneBranches(git(['branch', '-vv']), current)) {
+    try {
+      const pr = JSON.parse(gh(['pr', 'view', b, '--json', 'state,headRefOid']));
+      const localTip = git(['rev-parse', b]).trim();
+      if (canDeleteSquashMerged({ upstreamGone: true, prState: pr.state, localTip, headRefOid: pr.headRefOid })) {
+        wouldSquash.push(b);
+      } else {
+        leftGone.push(`${b} (pr ${pr.state}, tip ${localTip === pr.headRefOid ? '=' : '≠'} head)`);
+      }
+    } catch {
+      leftGone.push(`${b} (no merged PR / ambiguous)`);
+    }
+  }
+  if (wouldSquash.length) log(`would prune (squash-merged): ${wouldSquash.join(', ')}`);
+  if (leftGone.length) log(`left (gone upstream, unconfirmed): ${leftGone.join(', ')}`);
+
+  logOpenPrs({ gh, log });
+  log(`git-maint: dry run — re-run with --apply to update ${DEFAULT_BRANCH} and delete the listed branches.`);
+}
+
+/** Open-PR state for git-maint (read-only, digest only). */
+function logOpenPrs({ gh, log }) {
   try {
     const prs = JSON.parse(
       gh(['pr', 'list', '--state', 'open', '--json', 'number,title,headRefName,mergeable,reviewDecision,isDraft']),
@@ -3683,7 +3776,8 @@ function cmdDeps(args, { gh, log }) {
  * held by another live run is a normal outcome (maintenance skipped, cycle
  * continues), NOT a cycle-prep failure, so its exit-1 signal is not propagated.
  * gate always reaps (verify-before-write, as dispatch Step 0 does). `--apply`
- * propagates to worktree-sweep/conflict-scan (default: preview).
+ * propagates to git-maint/node-modules/worktree-sweep/conflict-scan/deps
+ * (default: preview — git-maint's `fetch origin --prune` is its one side effect).
  */
 function cmdCyclePrep(args, deps, root) {
   const { log } = deps;
@@ -3755,7 +3849,7 @@ function cmdCyclePrep(args, deps, root) {
     if (weHoldLock) {
       // Git + worktree maintenance (dispatch Step 0a) — only while holding the lock.
       section('git-maint');
-      cmdGitMaint([], deps, root);
+      cmdGitMaint(apply ? ['--apply'] : [], deps, root);
 
       // Shared-node_modules freshness (dispatch Step 0a) — AFTER git-maint,
       // which is what brings a merged lockfile into the main tree, and BEFORE
@@ -3816,7 +3910,7 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc stage-repair <issue>         Step 0b: add stage:intake; refuses untrusted, held, shipped
   sdlc heal     [<lane>] [<issue>]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
                                     each STALLED line ends "owner <run-id>" or "owner unknown"
-  sdlc git-maint                    fetch, ff ${DEFAULT_BRANCH}, prune merged branches, PR state
+  sdlc git-maint [--apply]          fetch --prune (always), ff ${DEFAULT_BRANCH}, prune ancestry/squash-merged branches, PR state (dry run unless --apply)
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)
   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed
   sdlc conflict-scan [--apply]      nudge + bounce-to-build issues whose open PR conflicts with ${DEFAULT_BRANCH}
