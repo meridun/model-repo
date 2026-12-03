@@ -26,9 +26,10 @@ core changes.
    server-side data, unknown = untrusted), how a human vouches for an issue from anyone else, and
    how a comment's author is read. A tracker that only trusted people can write to may say every
    author is trusted.
-4. **Lock-substrate class** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1) — append-only server-timestamped record
-   (needs a claim-verify ritual and a named settled/live boundary event) or compare-and-swap (one
-   conditional write). Plus how a lock's **age and owner are proven server-side** for the reaper.
+4. **Lock-substrate class** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1) — append-only
+   server-timestamped record (needs a claim-verify ritual and a named settled/live boundary event)
+   or compare-and-swap (one conditional write). Plus how a lock's **age and owner are proven
+   server-side** for the reaper.
 5. **Evidence locations** — where each canonical artifact section (`## Requirements`,
    `## Acceptance criteria`, `## Design`, `## Implementation plan`) lives, and what the comment
    channel is.

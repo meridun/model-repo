@@ -7,14 +7,15 @@ picked not edited), **profile** (the one file you fill) — see [`sdlc/README.md
 ## 1. Copy the tree
 
 - `sdlc/` → `sdlc/` in your repo. One directory, copied verbatim: the core (`README.md`,
-  `lanes/`, `dispatch.md`, `focus.md`, `attended.md`), the bindings (`bindings/*`), the profile template (`PROFILE.md`), and
-  the tracker-neutral tools (`tools/`). Keep the path — the gh-issue CLI resolves your repo root
-  as three directories above itself, and every pointer in this guide assumes `sdlc/` at the root.
-  You may delete the `bindings/<name>/` directories you don't bind. Doc pointers inside `sdlc/`
-  resolve through the `SDLC_DOCS` key and the docs skill through `DOCS_SKILL`, so no prompt or
-  binding doc in the tree needs an edit beyond `PROFILE.md` (the gh-issue CLI's constants are
-  still adapted per § 4).
-- `.github/agents/sdlc-worker.agent.md` → your harness's agent dir, with the matching frontmatter from that file:
+  `lanes/`, `dispatch.md`, `focus.md`, `attended.md`), the bindings (`bindings/*`), the profile
+  template (`PROFILE.md`), and the tracker-neutral tools (`tools/`). Keep the path — the gh-issue
+  CLI resolves your repo root as three directories above itself, and every pointer in this guide
+  assumes `sdlc/` at the root. You may delete the `bindings/<name>/` directories you don't bind. Doc
+  pointers inside `sdlc/` resolve through the `SDLC_DOCS` key and the docs skill through
+  `DOCS_SKILL`, so no prompt or binding doc in the tree needs an edit beyond `PROFILE.md` (the
+  gh-issue CLI's constants are still adapted per § 4).
+- `.github/agents/sdlc-worker.agent.md` → your harness's agent dir, with the matching frontmatter
+  from that file:
   - Claude Code: `.claude/agents/<WORKER_AGENT>.md`
   - GitHub Copilot: `.github/agents/<WORKER_AGENT>.agent.md`
 
@@ -109,11 +110,13 @@ does):
 implements to, verify exercises, and audit reviews for. Be specific and concrete.
 
 Then fill the profile's variation-point lines and **known deviations** (skeleton in
-[Development_SdlcComposability.md](Development_SdlcComposability.md#the-conformance-profile)). Worked examples:
-[Development_SdlcProfileExample.md](Development_SdlcProfileExample.md) (the minimal single-repo GitHub case
-with the reference CLI); [Development_SdlcProfileExample_AdoFeature.md](Development_SdlcProfileExample_AdoFeature.md)
-(multi-repo Azure DevOps Features) and [Development_SdlcProfileExample_AdoPbi.md](Development_SdlcProfileExample_AdoPbi.md)
-(single-repo Azure DevOps PBIs).
+[Development_SdlcComposability.md](Development_SdlcComposability.md#the-conformance-profile)).
+Worked examples: [Development_SdlcProfileExample.md](Development_SdlcProfileExample.md) (the minimal
+single-repo GitHub case with the reference CLI);
+[Development_SdlcProfileExample_AdoFeature.md](Development_SdlcProfileExample_AdoFeature.md)
+(multi-repo Azure DevOps Features) and
+[Development_SdlcProfileExample_AdoPbi.md](Development_SdlcProfileExample_AdoPbi.md) (single-repo
+Azure DevOps PBIs).
 
 ## 4. The gh-issue deterministic core (recommended)
 
@@ -220,8 +223,9 @@ wired into CI next to the lint ratchet).
 
 ## 6. Choose your concurrency variant
 
-- Small backlog / single tree → **serial** (see [Development_AgenticSDLC.md](Development_AgenticSDLC.md#concurrency-variants);
-  simplify `dispatch.md` per the note there, and you can ignore the worktree steps).
+- Small backlog / single tree → **serial** (see
+  [Development_AgenticSDLC.md](Development_AgenticSDLC.md#concurrency-variants); simplify
+  `dispatch.md` per the note there, and you can ignore the worktree steps).
 - Throughput matters → keep the shipped **per-issue** model. Nothing to create up front: there is
   no dispatcher singleton — overlapping dispatch runs deconflict via per-issue claims, idempotent
   tracker writes, and a per-machine maintenance lock the dispatcher creates automatically at
@@ -293,11 +297,13 @@ the prompts, not the list, stay canonical for behavior.
 
 ## 10. Staying current
 
-Upstream sync is manual (see [Development_SdlcComposability.md](Development_SdlcComposability.md#distribution-model-hybrid-fork-per-project)).
+Upstream sync is manual (see [Development_SdlcComposability.md][dist-model]).
 Because core and binding files are copied unedited, a re-sync is a plain overwrite of
 `sdlc/README.md`, `sdlc/lanes/`, `sdlc/dispatch.md`, and `sdlc/bindings/` from a newer tag, then
 bumping `SPEC_VERSION` — your profile and any declared deviations are the only local state. Diff
 the profile against the new `PROFILE.md` template for keys added since your version.
+
+[dist-model]: Development_SdlcComposability.md#distribution-model-hybrid-fork-per-project
 
 **Versions and releases.** model-repo releases the spec as semver tags `vX.Y.Z`, recorded in the
 root `CHANGELOG.md`. While the spec is at `0.x`, a breaking change bumps MINOR and anything else

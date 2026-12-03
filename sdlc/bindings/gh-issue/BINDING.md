@@ -7,7 +7,8 @@ in [`../README.md`](../README.md).
 
 The **GitHub issue**. Identified by number (`#<n>`); `<issue#>` in branch and worktree names is
 that number. Single-repo topology: the issue is simultaneously the Feature and its only child —
-no hierarchy links, no routing markers, no contract-ready handshake (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2).
+no hierarchy links, no routing markers, no contract-ready handshake
+(`<SDLC_DOCS>/Development_SdlcComposability.md` VP2).
 
 ## 2. Spine form
 
@@ -103,7 +104,8 @@ blocker's numeric **id**, not its number:
 
 ```bash
 BLOCKER_ID=$(gh api repos/{owner}/{repo}/issues/<blocker#> --jq .id)
-gh api -X POST repos/{owner}/{repo}/issues/<dependent#>/dependencies/blocked_by -F issue_id=$BLOCKER_ID
+gh api -X POST repos/{owner}/{repo}/issues/<dependent#>/dependencies/blocked_by \
+  -F issue_id=$BLOCKER_ID
 ```
 
 Reading edges: one GraphQL pass over `repository.issues(states:OPEN)` with `blockedBy { number
@@ -111,14 +113,16 @@ state }` — the `blocked-by:` search qualifier does **not** return results, so 
 `gh issue list --search` for this. Needs `gh` ≥ 2.86 and a `repo`-scoped token; on a failed edge
 query the cycle degrades to the label-only gate (the CLI report says `deps: edge query FAILED`)
 rather than aborting. Native edges are **per-repo**: a cross-repo blocker is `sdlc:hold` + a prose
-line. Existing prose dependencies migrate once with `sdlc deps --migrate` (`<SDLC_DOCS>/Development_SdlcAdoption.md`).
+line. Existing prose dependencies migrate once with `sdlc deps --migrate`
+(`<SDLC_DOCS>/Development_SdlcAdoption.md`).
 
 ## 7. Code host — GitHub PRs
 
-`pr-list` = `gh pr list --state open --json number,title,headRefName,mergeable,reviewDecision,isDraft,files`;
-`pr-state <branch>` = `gh pr view <branch> --json state,headRefOid`; `pr-open` = `gh pr create
---base <DEFAULT_BRANCH> --head <branch>` with `Closes #<n>` in the body. A merged PR auto-closes
-the issue; the dispatcher's gate unblocks dependents from edge state on the next cycle.
+`pr-list` = `gh pr list --state open --json
+number,title,headRefName,mergeable,reviewDecision,isDraft,files`; `pr-state <branch>` = `gh pr view
+<branch> --json state,headRefOid`; `pr-open` = `gh pr create --base <DEFAULT_BRANCH> --head
+<branch>` with `Closes #<n>` in the body. A merged PR auto-closes the issue; the dispatcher's gate
+unblocks dependents from edge state on the next cycle.
 
 ## 8. Deterministic core — `sdlc.mjs`
 
@@ -189,11 +193,11 @@ fallback, normative for what the op must do.
 | `sweep-ack` | `sdlc sweep --ack` **after** processing the work-list (at-least-once delivery) | none — the sweep is bounded by its ~24 h window and idempotent |
 
 **Dispatcher shortcuts.** `sdlc cycle-prep --apply` runs the whole zero-judgment pre-dispatch
-sequence (mint → maint-lock → lanes → gate --reap → deps → sweep → git-maint → node-modules → worktree-sweep →
-conflict-scan → maint-release) and prints one delimited `=== section ===` report plus `run-id:` and
-`started:` lines — read Steps 0/0a from it, don't re-run the commands. Without `--apply`,
-`cycle-prep` is a preview: `git-maint`, `node-modules`, `worktree-sweep`, `conflict-scan` and
-`deps` run dry, except that the machine lock is still taken and released, `git-maint` still runs
+sequence (mint → maint-lock → lanes → gate --reap → deps → sweep → git-maint → node-modules →
+worktree-sweep → conflict-scan → maint-release) and prints one delimited `=== section ===` report
+plus `run-id:` and `started:` lines — read Steps 0/0a from it, don't re-run the commands. Without
+`--apply`, `cycle-prep` is a preview: `git-maint`, `node-modules`, `worktree-sweep`, `conflict-scan`
+and `deps` run dry, except that the machine lock is still taken and released, `git-maint` still runs
 `git fetch origin --prune` (remote-tracking refs only), and `gate --reap` still reaps.
 `sdlc git-maint` on its own is likewise a dry run unless given `--apply`. With `--issue <N>` it is
 the focused form (`focus.md`): only the `=== lanes ===` eligibility is filtered to #N, plus a
