@@ -61,7 +61,7 @@ Write-side, worker:
 | Op | Contract |
 |---|---|
 | `claim <issue> <run-id> <lane>` | refuse an issue that is neither by a trusted author nor vouched; otherwise take the lock: `sdlc:wip` on, owner + server timestamp recorded, ownership verified; non-zero / "lost" on a lost race. `next <lane> <run-id>` picks the next eligible issue by the binding's order and claims it. |
-| `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math (a stage-adding transition drops `sdlc:shipped`), then lock release — atomically, refusing when `run-id` doesn't own the live claim. Ship's terminal ADVANCE adds `sdlc:shipped` on its own before the marker line and writes nothing else if that add fails. |
+| `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math (a stage-adding transition drops `sdlc:shipped`), then lock release — atomically, refusing when `run-id` doesn't own the live claim. Ship's terminal ADVANCE adds `sdlc:shipped` on its own before the marker line and writes nothing else if that add fails. A binding with a deterministic core also refuses, writing nothing, an intake or design ADVANCE while an open clarification marker remains in a section that lane checks. |
 | `comment <issue> <body>` | protocol traffic on the comment channel. |
 | `write-section <issue> <heading> <body>` | create/replace one owned artifact section, preserving everything else. |
 | `dep-edge <dependent> <blocker>` | record a blocked-by edge. |
