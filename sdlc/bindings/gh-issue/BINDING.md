@@ -217,7 +217,8 @@ worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue
   and some reports' own non-zero result) and not 2 (`dup-check` candidates). That is the CLI
   breaking, not refusing: retry once, then report it. No stack is printed unless `SDLC_DEBUG` is
   set to a non-empty value other than `0`, which appends it. A wrapper that greps
-  `SDLC-REFUSAL` should also match `SDLC-ERROR`.
+  `SDLC-REFUSAL` should also match `SDLC-ERROR`, anchored at the start of the line
+  (`sdlc: SDLC-ERROR`), because a message line can quote text that contains either tag.
 - The result line and JSON block contain `→`; never echo them through a shell (`../README.md`
   STOP).
 - **Never put `sdlc:vouched` in an issue template's `labels:` or in an automation that labels
