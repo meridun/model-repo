@@ -152,8 +152,9 @@ Only when the human asks for it by issue. The session still writes no code itsel
    to map the code, prompts, docs and tests. Its findings are inputs, not verified facts.
 2. Bring every design choice to the human before any edit.
 3. Create the issue worktree `<WORKTREE_ROOT>/<N>` on a `<type>/<issue#>-<slug>` branch cut from
-   the remote `<DEFAULT_BRANCH>` (`README.md` invariants; gh-issue: `sdlc worktree <N>`). Never
-   edit the main checkout.
+   the remote `<DEFAULT_BRANCH>` (`README.md` invariants; gh-issue:
+   `sdlc worktree <N> <type>/<N>-<slug>` — always pass the branch, since without it the CLI
+   defaults to `feat/<N>`). Never edit the main checkout.
 4. One implementation subagent with a complete spec; for trust, lock or ownership code, a
    security-focused one where the project has one. Constraints: the worktree only; no commit,
    push or tracker write; no live mutating runs of `<SDLC_CLI>`; no new dependencies; tests
