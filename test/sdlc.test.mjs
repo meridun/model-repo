@@ -525,6 +525,23 @@ describe('findOpenMarkers / code stripping (#46)', () => {
     assert.deepEqual(findOpenMarkers(`    ## Requirements\n${M}\n`, INTAKE), []);
   });
 
+  it('a long whitespace run is trimmed in linear time (#78)', () => {
+    const run = ' '.repeat(60000);
+    const timed = (b) => {
+      const t0 = performance.now();
+      const out = findOpenMarkers(b, INTAKE);
+      return { out, ms: performance.now() - t0 };
+    };
+    // (a) a 60,000-space line followed by `x` inside a gated section.
+    const a = timed(`## Requirements\n${run}x\n${M}\n`);
+    assert.deepEqual(a.out, [{ section: 'Requirements', count: 1 }]);
+    assert.ok(a.ms < 500, `long whitespace line took ${a.ms.toFixed(0)} ms`);
+    // (b) a heading with 60,000 trailing spaces still opens its section.
+    const b = timed(`## Requirements${run}\n${M}\n`);
+    assert.deepEqual(b.out, [{ section: 'Requirements', count: 1 }]);
+    assert.ok(b.ms < 500, `heading with trailing whitespace took ${b.ms.toFixed(0)} ms`);
+  });
+
   it('a stray backtick does not pair across a blank line to hide a prose marker', () => {
     const reqs = `One stray \` here.\n\n${M} and later \`code\`.`;
     assert.deepEqual(findOpenMarkers(body(reqs), INTAKE), [{ section: 'Requirements', count: 1 }]);
