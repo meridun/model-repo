@@ -26,7 +26,8 @@ ritual). The contract every binding must fill is [`bindings/README.md`](bindings
 >   deterministic core, use its one-shot for the op and never re-derive the state math by hand.
 >   `sdlc …` anywhere in this tree means `<SDLC_CLI> …`.
 > - **Read order for a worker:** this README → `PROFILE.md` → `bindings/<BINDING>/BINDING.md` →
->   `lanes/<lane>.md`. The dispatcher reads the same three, then `dispatch.md`.
+>   `lanes/<lane>.md`. The dispatcher reads the same three, then `dispatch.md`; a focused run
+>   adds `focus.md`, and an attended session adds `focus.md` then `attended.md`.
 > - **"Issue"** in this tree means *the work item the binding designates as the pipeline's unit*
 >   — a GitHub issue, an ADO Feature, an ADO PBI. `#<n>` / `<issue#>` is its identifier in
 >   whatever form the binding gives it.
@@ -84,6 +85,9 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
   lane eligibility filtered to a single issue, so the dispatcher's serial-rerun-after-ADVANCE rule
   carries that issue lane by lane until a PARK, BOUNCE, CONTINUE, or human gate (`stage:queued`,
   PR merge).
+- **Attended (manual, human present):** [`attended.md`](attended.md) is the runbook for a
+  session in which an agent acts as the dispatcher while a human owns every gate, one request
+  (a maintenance cycle, one issue, a hand build) per fresh session.
 - **Manual:** paste this README, the profile, the binding, and a lane file's body into an agent
   session. Identical behavior — the prompt doesn't know what fired it. Mint your own run-id for the
   claim. Manual and scheduled runs coexist safely: claims deconflict per-issue.
@@ -338,6 +342,7 @@ literal prefix `[NEEDS CLARIFICATION:` **in plain prose**, not a judgment each l
 | [`bindings/`](bindings/README.md) | — | the operation contract + one directory per substrate (`gh-issue`, `ado-feature`, `ado-pbi`) |
 | [`dispatch.md`](dispatch.md) | *(dispatcher — runs every lane)* | scheduled task; git/worktree maintenance + per-lane fan-out |
 | [`focus.md`](focus.md) | *(dispatcher — one cycle filtered to one issue)* | manual, on request; a thin delta over `dispatch.md` |
+| [`attended.md`](attended.md) | *(dispatcher — human-present session, one request at a time)* | manual; runbook on top of `dispatch.md` and `focus.md`; pasteable prompt |
 | [`lanes/intake.md`](lanes/intake.md) | `stage:intake` → `stage:design` *(or `stage:verify`, already-built floor)* | triage, dedup, dependency edges, requirements + AC authoring, decision debates + close sweep |
 | [`lanes/design.md`](lanes/design.md) | `stage:design` → `stage:queued` | standard phase: implementation plan (spec track) for every item; optional UX track |
 | [`lanes/build.md`](lanes/build.md) | `stage:build` → `stage:verify` | baseline check, then execute the reviewed plan → red-first tests + implementation |

@@ -375,6 +375,12 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   (`stage:queued`, PR merge). Manual and on request only. The filter is deliberately confined to
   the lanes section: a focused cycle still pays for every global ritual, so running one never
   leaves the rest of the pipeline's bookkeeping behind.
+- **Attended.** [`sdlc/attended.md`](../sdlc/attended.md) is the operating procedure for a
+  human-present session in which an agent acts as the dispatcher, one request per fresh session:
+  what stays with the human, the session-start check, a maintenance cycle, running one issue with
+  `focus.md`, the checks after each worker, the queued gate, answering a PARK, the digest, and
+  building a held issue by hand. `dispatch.md` and `focus.md` stay binding; it adds no lane
+  behavior.
 - **Manual.** Paste a lane prompt into a session; it does one item, minting its own run-id for the
   claim comment. Claims deconflict per issue, so manual and scheduled runs coexist — which makes
   manual the right mode for exercising an unproven tail before trusting it to the clock.
