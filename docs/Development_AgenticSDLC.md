@@ -135,7 +135,8 @@ visually collides with a maturity or readiness axis rendered with icons.
 
 - `stage:intake` · `stage:design` · `stage:build` · `stage:verify` · `stage:audit` · `stage:ship`
   — the lane an issue is in. **Exactly one per open issue** — the dispatcher's integrity check
-  auto-repairs a trusted zero-stage issue to `stage:intake` and parks a multi-stage one (see
+  auto-repairs a trusted zero-stage issue that is not held or shipped to `stage:intake` and
+  parks a multi-stage one (see
   [the gh-issue binding's labels.md](../sdlc/bindings/gh-issue/labels.md)).
 - `stage:queued` — **workerless**. The human throttle between design and build: the only gate a human
   must open by hand. What the human reviews there is design's `## Implementation plan` in the issue
@@ -151,6 +152,9 @@ visually collides with a maturity or readiness axis rendered with icons.
 - `sdlc:vouched` — a human's go-ahead for an issue whose author is not trusted (the repo may be
   public). Without it such an issue is never eligible, claimed or enrolled; it vouches for the
   issue, never for its comments.
+- `sdlc:shipped` — shipped, awaiting merge. Ship's terminal ADVANCE sets it as it removes
+  `stage:ship`, so the integrity check does not re-enrol the stage-less issue at intake while its
+  PR waits. A human removes it if the PR is closed unmerged or needs rework.
 - `priority:critical` › `priority:medium` › `priority:future` — CLAIM order within a lane, then FIFO by
   creation date.
 
@@ -377,8 +381,9 @@ transition validation. The invariant is *exactly one lane label per open issue*:
 issue invisible to every lane forever (a triage escapee), two makes it eligible in two lanes at
 once. The dispatcher counts labels in the snapshot it already holds — no new query — and repairs a
 zero-stage issue to `stage:intake` (re-entering at the front for re-routing; only a trusted or
-vouched issue not on `sdlc:hold`, which `sdlc stage-repair` re-checks before writing) or parks a
-multi-stage one, leaving its labels untouched because a snapshot can't adjudicate the right stage.
+vouched issue not on `sdlc:hold` and not `sdlc:shipped`, which `sdlc stage-repair` re-checks
+before writing) or parks a multi-stage one, leaving its labels untouched because a snapshot
+can't adjudicate the right stage.
 The CLI never creates either state; labels edited by hand or by outside tooling still can, so the
 runtime check stays.
 

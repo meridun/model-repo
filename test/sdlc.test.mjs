@@ -17,6 +17,7 @@ import {
   STAGES,
   STAGE_GRAPH,
   WIP_LABEL,
+  SHIPPED_LABEL,
   WIP_STALE_MS,
   MAINT_STALE_MS,
   SdlcError,
@@ -278,6 +279,12 @@ describe('planAdvance', () => {
   it('rejects a no-op advance to the current stage', () => {
     throwsSdlc(() => planAdvance(['stage:build'], 'build'), /already at/);
   });
+
+  it('drops a leftover sdlc:shipped when a stage label is added (#61)', () => {
+    const plan = planAdvance(['stage:build', SHIPPED_LABEL], 'verify');
+    assert.deepEqual(plan.removeLabels, ['stage:build', SHIPPED_LABEL]);
+    assert.deepEqual(plan.addLabels, ['stage:verify']);
+  });
 });
 
 describe('planEmit', () => {
@@ -295,12 +302,48 @@ describe('planEmit', () => {
     assert.deepEqual(p.addLabels, ['stage:build']);
   });
 
-  it('terminal ADVANCE from ship needs no target and removes the stage', () => {
+  it('terminal ADVANCE from ship needs no target, removes the stage, marks it shipped', () => {
+    assert.equal(SHIPPED_LABEL, 'sdlc:shipped');
     assert.deepEqual(planEmit(['stage:ship', WIP_LABEL], 'ADVANCE'), {
       removeLabels: ['stage:ship', WIP_LABEL],
+      addLabels: [SHIPPED_LABEL],
+      close: false,
+    });
+  });
+
+  it('no other outcome from ship adds sdlc:shipped (#61)', () => {
+    const ship = ['stage:ship', WIP_LABEL];
+    assert.deepEqual(planEmit(ship, 'BOUNCE', 'build'), {
+      removeLabels: ['stage:ship', WIP_LABEL],
+      addLabels: ['stage:build'],
+      close: false,
+    });
+    assert.deepEqual(planEmit(ship, 'PARK'), {
+      removeLabels: [WIP_LABEL],
+      addLabels: ['sdlc:needs-human'],
+      close: false,
+    });
+    assert.deepEqual(planEmit(ship, 'CONTINUE'), {
+      removeLabels: [WIP_LABEL],
       addLabels: [],
       close: false,
     });
+    assert.deepEqual(planEmit(ship, 'CLOSE'), {
+      removeLabels: [WIP_LABEL],
+      addLabels: [],
+      close: true,
+    });
+  });
+
+  it('a non-terminal ADVANCE/BOUNCE drops a leftover sdlc:shipped (#61)', () => {
+    assert.deepEqual(planEmit(['stage:build', WIP_LABEL, SHIPPED_LABEL], 'ADVANCE', 'verify'), {
+      removeLabels: ['stage:build', WIP_LABEL, SHIPPED_LABEL],
+      addLabels: ['stage:verify'],
+      close: false,
+    });
+    assert.deepEqual(planEmit(['stage:ship', SHIPPED_LABEL], 'BOUNCE', 'build').removeLabels, [
+      'stage:ship', SHIPPED_LABEL,
+    ]);
   });
 
   it('ADVANCE without a target off any other stage is rejected', () => {
@@ -551,6 +594,70 @@ describe('runSdlc emit', () => {
       '--add-label', 'stage:verify',
     ]);
     assert.ok(logs.join('\n').includes('ADVANCE → stage:verify'));
+  });
+
+  const shipClaim = JSON.stringify(trusted([
+    { body: 'sdlc:claim run-a ship', createdAt: '2026-07-09T12:00:00Z' },
+  ]));
+  const SHIPPED_ADD = ['issue', 'edit', '609', '--add-label', SHIPPED_LABEL];
+  const SHIP_REMOVES = [
+    'issue', 'edit', '609', '--remove-label', 'stage:ship', '--remove-label', WIP_LABEL,
+  ];
+  const writesOf = (calls) => calls.filter((c) => c[1] === 'edit' || c[1] === 'comment');
+
+  it("ship's terminal ADVANCE adds sdlc:shipped first, then comments, then removes (#61)", () => {
+    const gh = fakeExec({ [COMMENTS_KEY]: shipClaim, [LABELS_KEY]: 'stage:ship\nsdlc:wip\n' });
+    const logs = [];
+    runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--body', 'PR #900 open'], {
+      gh,
+      log: (m) => logs.push(m),
+    });
+    assert.deepEqual(writesOf(gh.calls), [
+      SHIPPED_ADD,
+      ['issue', 'comment', '609', '--body', 'sdlc:emit run-a ADVANCE\n\nPR #900 open'],
+      SHIP_REMOVES,
+    ]);
+    assert.ok(!gh.calls.some((c) => c[1] === 'close'), 'the merge closes the issue, not emit');
+    assert.ok(logs.join('\n').includes(`added ${SHIPPED_LABEL}`), logs.join('\n'));
+  });
+
+  it('a failing sdlc:shipped add refuses the emit with nothing else written (#61)', () => {
+    const inner = fakeExec({ [COMMENTS_KEY]: shipClaim, [LABELS_KEY]: 'stage:ship\nsdlc:wip\n' });
+    const gh = (args) => {
+      if (args.join(' ') === SHIPPED_ADD.join(' ')) {
+        inner.calls.push(args);
+        throw new Error("'sdlc:shipped' not found\nmore detail");
+      }
+      return inner(args);
+    };
+    let err = null;
+    try {
+      runSdlc(['emit', '609', 'run-a', 'ADVANCE'], { gh, log: () => {} });
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err instanceof SdlcError, String(err));
+    assert.equal(
+      err.message,
+      "emit refused: could not add sdlc:shipped to #609 ('sdlc:shipped' not found)",
+    );
+    assert.match(err.next, /label is probably missing: create it .*labels\.md, then rerun/);
+    assert.deepEqual(writesOf(inner.calls), [SHIPPED_ADD]);
+  });
+
+  it('a rerun after a failed sdlc:shipped add still owns the live claim (#61)', () => {
+    // The failed attempt wrote no marker, so the claim is still live; a leftover
+    // sdlc:shipped beside stage:ship (a partial earlier run) changes nothing.
+    const gh = fakeExec({
+      [COMMENTS_KEY]: shipClaim,
+      [LABELS_KEY]: `stage:ship\nsdlc:wip\n${SHIPPED_LABEL}\n`,
+    });
+    runSdlc(['emit', '609', 'run-a', 'ADVANCE'], { gh, log: () => {} });
+    assert.deepEqual(writesOf(gh.calls), [
+      SHIPPED_ADD,
+      ['issue', 'comment', '609', '--body', 'sdlc:emit run-a ADVANCE'],
+      SHIP_REMOVES,
+    ]);
   });
 
   it('refuses to emit when another run-id owns the live claim', () => {
@@ -1134,7 +1241,7 @@ describe('computeLanes', () => {
         { ...zero(11, 'OWNER'), labels: ['stage:build'] },
       ]);
       assert.deepEqual(enrol, [3, 5]);
-      assert.deepEqual(enrolSkipped, { hold: 2, untrusted: 2 });
+      assert.deepEqual(enrolSkipped, { hold: 2, untrusted: 2, shipped: 0 });
       // An untrusted, unvouched, unlabelled issue is not an integrity fault.
       assert.deepEqual(integrity, []);
     });
@@ -1159,6 +1266,58 @@ describe('computeLanes', () => {
       assert.equal(
         formatEnrolLine({ enrol: [], enrolSkipped: { untrusted: 4 } }),
         'enrol (no stage label): — (left alone: untrusted 4)',
+      );
+    });
+
+    it('leaves a shipped zero-stage issue alone and counts it (#61)', () => {
+      const { enrol, enrolSkipped, integrity } = computeLanes([
+        zero(5, 'OWNER', [SHIPPED_LABEL]),
+        zero(6, 'OWNER'),
+        zero(7, 'NONE', [VOUCHED_LABEL, SHIPPED_LABEL]),
+      ]);
+      assert.deepEqual(enrol, [6]);
+      assert.deepEqual(enrolSkipped, { hold: 0, untrusted: 0, shipped: 2 });
+      assert.deepEqual(integrity, []);
+    });
+
+    it('counts each skipped issue once: hold, then untrusted, then shipped (#61)', () => {
+      const { enrol, enrolSkipped } = computeLanes([
+        zero(1, 'OWNER', ['sdlc:hold', SHIPPED_LABEL]),
+        zero(2, 'NONE', [SHIPPED_LABEL]),
+        zero(3, 'NONE', ['sdlc:hold', SHIPPED_LABEL]),
+        zero(4, 'OWNER', [SHIPPED_LABEL]),
+      ]);
+      assert.deepEqual(enrol, []);
+      assert.deepEqual(enrolSkipped, { hold: 2, untrusted: 1, shipped: 1 });
+    });
+
+    it('a shipped issue that also has a stage label behaves by its stage (#61)', () => {
+      const { lanes, enrol, enrolSkipped, integrity } = computeLanes([
+        { ...zero(8, 'OWNER'), labels: ['stage:build', SHIPPED_LABEL] },
+        // A failed terminal emit's leftover: still in ship, still eligible there.
+        { ...zero(10, 'OWNER'), labels: ['stage:ship', SHIPPED_LABEL] },
+      ]);
+      assert.deepEqual(lanes.build.eligible, [8]);
+      assert.equal(lanes.build.depth, 1);
+      assert.deepEqual(lanes.ship.eligible, [10]);
+      assert.deepEqual(enrol, []);
+      assert.deepEqual(enrolSkipped, { hold: 0, untrusted: 0, shipped: 0 });
+      assert.deepEqual(integrity, []);
+    });
+
+    it('a shipped zero-stage issue with a machine flag is still an integrity fault', () => {
+      const { integrity } = computeLanes([zero(9, 'OWNER', [SHIPPED_LABEL, 'sdlc:needs-human'])]);
+      assert.deepEqual(integrity.map((v) => v.number), [9]);
+    });
+
+    it('formatEnrolLine renders the shipped count (#61)', () => {
+      assert.equal(
+        formatEnrolLine({ enrol: [6], enrolSkipped: { hold: 1, untrusted: 2, shipped: 3 } }),
+        'enrol (no stage label): #6 (left alone: hold 1, untrusted 2, shipped 3)',
+      );
+      assert.equal(
+        formatEnrolLine({ enrol: [], enrolSkipped: { hold: 0, untrusted: 0, shipped: 2 } }),
+        'enrol (no stage label): — (left alone: shipped 2)',
       );
     });
   });
@@ -1706,6 +1865,20 @@ describe('runSdlc emit / gate — forged markers in untrusted comments (#17)', (
   });
 });
 
+describe('runSdlc advance', () => {
+  it('drops a leftover sdlc:shipped in the stage swap (#61)', () => {
+    const gh = fakeExec({
+      'issue view 61 --json labels --jq .labels[].name': `stage:build\n${SHIPPED_LABEL}\n`,
+    });
+    runSdlc(['advance', '61', 'verify'], { gh, log: () => {} });
+    assert.deepEqual(gh.calls.filter((c) => c[1] === 'edit'), [[
+      'issue', 'edit', '61',
+      '--remove-label', 'stage:build', '--remove-label', SHIPPED_LABEL,
+      '--add-label', 'stage:verify',
+    ]]);
+  });
+});
+
 describe('runSdlc stage-repair (Step 0b enrolment, #17)', () => {
   const edits = (gh) => gh.calls.filter((c) => c[0] === 'issue' && c[1] === 'edit');
   const run = (over) => {
@@ -1755,6 +1928,15 @@ describe('runSdlc stage-repair (Step 0b enrolment, #17)', () => {
       throwsSdlc(() => runSdlc(['stage-repair', '33'], { gh, log: () => {} }), re);
       assert.deepEqual(edits(gh), [], JSON.stringify(over));
     }
+  });
+
+  it('refuses a shipped issue awaiting merge without writing (#61)', () => {
+    const gh = fakeExec({ [issueTrustKey(33)]: issueTrust(33, { labels: [SHIPPED_LABEL] }) });
+    throwsSdlc(
+      () => runSdlc(['stage-repair', '33'], { gh, log: () => {} }),
+      /^stage-repair refused: #33 carries sdlc:shipped \(awaiting merge\)$/,
+    );
+    assert.deepEqual(edits(gh), []);
   });
 
   it('is a logged no-op when another run already repaired it (verify-before-write)', () => {

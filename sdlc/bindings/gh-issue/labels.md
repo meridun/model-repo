@@ -17,6 +17,7 @@ The `gh-issue` binding's marker substrate: every `stage:*` / `sdlc:*` / `priorit
 | `sdlc:needs-human` | `#e99695` | Parked — a worker needs a human decision. Automation never advances it. |
 | `sdlc:hold` | `#000000` | Human keep-off. No worker touches it. |
 | `sdlc:vouched` | `#0e8a16` | Human-set: work this issue although its author is not trusted (`BINDING.md` §3). Vouches for the issue, never its comments. Automation never sets it. |
+| `sdlc:shipped` | `#8250df` | Shipped, awaiting merge: ship's terminal ADVANCE (`sdlc emit`) adds it first, then removes `stage:ship` (if the label does not exist, the emit refuses before writing anything); Step 0b enrolment and `stage-repair` leave the issue alone. The merge closes the issue with the label on; a reopened issue keeps it and is not enrolled until a human removes it. A CLI transition that adds a stage label drops it; otherwise a human removes it (PR closed unmerged or needing rework). |
 | `priority:critical` | `#b60205` | Claimed first within a lane. |
 | `priority:medium` | `#fbca04` | Default priority. |
 | `priority:future` | `#c2e0c6` | Claimed last. |
@@ -58,16 +59,22 @@ Every open issue carries **exactly one** `stage:*` label — the pipeline invari
 enforces (`sdlc/dispatch.md` Step 0b). **Zero** stage labels makes an issue invisible to every lane
 forever (a triage escapee that will never be built or closed): the dispatcher auto-repairs it to
 `stage:intake` (`sdlc stage-repair`, verify-before-write) — intake is the safe re-entry, re-routing
-or reconciling from there. Only a trusted or vouched issue not on `sdlc:hold` is repaired; an
-untrusted, unvouched issue with no stage label is left alone and is not an integrity fault. That
-covers the post-ship window too: ship's terminal ADVANCE removes `stage:ship` and the merge normally
-closes the issue promptly; an issue that outlives a dispatch cycle awaiting merge is routed back
-through intake, whose evidence-based reconciliation (open PR in flight / already merged) is a safe
-no-op or a PARK-with-evidence, never duplicate work. **Two or more** `stage:*` labels make an issue
-eligible in two lanes at once — two workers could claim it in one cycle — so the dispatcher parks it
-(`sdlc:needs-human`) for a human to pick: a snapshot can't adjudicate the right stage. `sdlc:wip` or
-`sdlc:needs-human` on a zero-stage issue means a worker died mid-transition; the same repair
-applies.
+or reconciling from there. Only a trusted or vouched issue not on `sdlc:hold` and not
+`sdlc:shipped` is repaired; an untrusted, unvouched issue with no stage label is left alone and is
+not an integrity fault. The post-ship window is the shipped case: ship's terminal ADVANCE adds
+`sdlc:shipped` before it removes `stage:ship` (a missing label makes the emit refuse with
+nothing written), and the merge closes the issue. A shipped issue is never enrolled, however
+long its PR waits. Nothing clears a stale `sdlc:shipped` automatically: if the PR is closed
+unmerged or needs rework, a human removes the label (the next cycle enrols the issue at intake,
+which reconciles from the PR evidence) or adds a stage label by hand. A closed issue keeps the
+label, so one reopened later (a revert) is not enrolled until a human removes it. A stage label
+always wins over `sdlc:shipped`, and the CLI's stage-adding transitions (`advance`, `emit`
+ADVANCE/BOUNCE) drop the leftover label. **Two or more** `stage:*` labels
+make an issue eligible in two lanes at once — two workers could claim it in one cycle — so the
+dispatcher parks it (`sdlc:needs-human`) for a human to pick: a snapshot can't adjudicate the
+right stage. `sdlc:wip` or `sdlc:needs-human` on a zero-stage issue means a worker died
+mid-transition; the same repair applies, unless the issue carries `sdlc:shipped` (then it stays
+on the integrity list for a human).
 
 The runtime check is a **hand-edit backstop**: the reference CLI's transition validation never
 creates a zero/dual-stage state, but labels edited by hand or by tooling outside the CLI still
@@ -95,6 +102,7 @@ gh label create "sdlc:wip"          --color d93f0b --description "Per-issue lock
 gh label create "sdlc:needs-human"  --color e99695 --description "Parked — needs a human decision" --force
 gh label create "sdlc:hold"         --color 000000 --description "Human keep-off — no worker touches it" --force
 gh label create "sdlc:vouched"      --color 0e8a16 --description "Human vouches for an issue from an untrusted author" --force
+gh label create "sdlc:shipped"      --color 8250df --description "Shipped: PR open, awaiting merge — not re-enrolled" --force
 
 # priority
 gh label create "priority:critical" --color b60205 --description "Claimed first within a lane" --force

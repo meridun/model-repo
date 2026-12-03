@@ -30,7 +30,7 @@ explicit tail in its profile; the lane prompts are unchanged either way.
 | Marker | Binding |
 |---|---|
 | `stage:<name>` | tag on the **PBI**, exactly one, replaced on advance |
-| `sdlc:wip` / `sdlc:hold` / `sdlc:needs-human` | tags on the **PBI** (there is no parent to consolidate onto) |
+| `sdlc:wip` / `sdlc:hold` / `sdlc:needs-human` / `sdlc:shipped` | tags on the **PBI** (there is no parent to consolidate onto) |
 | priority | ADO `Priority` field, then `CreatedDate` FIFO |
 
 **Native PBI State is derived, never authoritative:** New while stage ≤ design; **Approved** is
@@ -80,10 +80,11 @@ queries PBIs).
 | `snapshot` | WIQL over open **PBIs** with tags, Priority, CreatedDate, predecessor relations |
 | `read` / `write-section` | the PBI description holds every section |
 | `history` | PBI discussion + stage Task revisions |
-| `emit` | comment on the PBI; stage tag swap on the PBI; `sdlc:needs-human` on the PBI |
+| `emit` | comment on the PBI; stage tag swap on the PBI; `sdlc:needs-human` on the PBI; ship's terminal ADVANCE adds `sdlc:shipped` on the PBI |
 | `park` | on the PBI |
 | `close` | PBI State → Removed (intake CLOSE); Done only at merge |
 | `pr-open` | in the single repo, linked to the PBI |
+| `stage-repair` | add the `stage:intake` tag via the core; as `ado-feature`, and also refuses a PBI tagged `sdlc:shipped` (shipped, awaiting merge) |
 | everything else | as `ado-feature` |
 
 ## 10. Gotchas

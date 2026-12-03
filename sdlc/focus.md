@@ -16,7 +16,7 @@ itself:
 |---|---|
 | ADVANCE into a worker lane that hasn't run this cycle | that lane runs next (serially) |
 | ADVANCE into `stage:queued` (design done) | stop — the human plan-approval gate |
-| ship's terminal ADVANCE (PR open, zero-stage) | stop — the human merge gate |
+| ship's terminal ADVANCE (PR open, zero-stage, `sdlc:shipped`) | stop — the human merge gate |
 | PARK | stop — `sdlc:needs-human` |
 | BOUNCE | stop — the serial re-run rule follows ADVANCE only; rerun focus mode for another pass |
 | CONTINUE | stop — the issue stays in a lane that already ran this cycle; rerun focus mode to resume |
@@ -53,7 +53,7 @@ binding in full — with only these deltas:
    (ineligible — `untrusted` included —, queued, no/multiple stage labels, not open), run no
    workers: still do Step 0b and write the digest, reporting the verdict as the stop reason. A
    `no stage label` #<N> is enrolled by Step 0b only if the `enrol` line lists it (trusted or
-   vouched, not held); otherwise it stays where it is.
+   vouched, not held, not shipped); otherwise it stays where it is.
 2. **Focus the re-query.** When a worker ADVANCEs #<N> into another lane, re-query with
    `sdlc lanes --issue <N>` (not an unfiltered lane query) and read its `focus` line to decide
    whether that lane runs next. Run lanes strictly **serially**, one worker at a time, each

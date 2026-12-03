@@ -12,14 +12,20 @@ no hierarchy links, no routing markers, no contract-ready handshake (`<SDLC_DOCS
 ## 2. Spine form
 
 **Collapsed tail.** Ship opens the PR (`Closes #<n>`); the human merge *is* the `ready` gate and
-`shipping → complete` fold into merge-and-close. Ship's terminal ADVANCE removes `stage:ship`.
+`shipping → complete` fold into merge-and-close. Ship's terminal ADVANCE adds the shipped
+marker `sdlc:shipped` and then removes `stage:ship`; the marker tells enrolment the stage-less
+issue is awaiting its PR's merge rather than a triage escapee.
 
 ## 3. Marker substrate — labels
 
 Every marker is a **label**; the taxonomy and a `gh` script to create them are in
 [`labels.md`](labels.md). Every open issue carries **exactly one** `stage:*` label — the dispatcher
 enforces it (Step 0b; `stage-repair` / `park`) for trusted or vouched issues; an untrusted issue
-with no stage label is left alone. Priority order: `priority:critical` ›
+with no stage label is left alone, and so is one carrying `sdlc:shipped` (shipped, awaiting
+merge). A stage label beside `sdlc:shipped` wins, and every CLI transition that adds a stage
+label drops `sdlc:shipped`. Nothing clears a stale one automatically: when a shipped PR is closed
+unmerged or needs rework, a human removes `sdlc:shipped` (the next cycle enrols the issue at
+intake) or adds a stage label by hand. Priority order: `priority:critical` ›
 `priority:medium` › `priority:future` › unlabeled, then FIFO by `createdAt`. `blocked` / `ready`
 are optional **derived** labels (`readiness-derive`) the machine never reads.
 
@@ -139,7 +145,7 @@ fallback, normative for what the op must do.
 
 | Op | CLI | Manual |
 |---|---|---|
-| `snapshot` | `sdlc lanes` (per-lane depth, CLAIM-ordered eligibility with an ineligibility breakdown `(hold N, needs-human N, wip N, untrusted N, blocked N)`, blocked list, the Step 0b `enrol (no stage label): #a, #b (left alone: hold N, untrusted N)` line, ≠1-stage list) — or the `=== lanes ===` section of `sdlc cycle-prep` | `gh issue list --state open --json number,labels,createdAt --limit 200` + the GraphQL edge pass (§6), which also carries each issue's `authorAssociation` |
+| `snapshot` | `sdlc lanes` (per-lane depth, CLAIM-ordered eligibility with an ineligibility breakdown `(hold N, needs-human N, wip N, untrusted N, blocked N)`, blocked list, the Step 0b `enrol (no stage label): #a, #b (left alone: hold N, untrusted N, shipped N)` line, ≠1-stage list) — or the `=== lanes ===` section of `sdlc cycle-prep` | `gh issue list --state open --json number,labels,createdAt --limit 200` + the GraphQL edge pass (§6), which also carries each issue's `authorAssociation` |
 | `read <issue>` | `sdlc context <issue>` (branch, status, labels, PRs) + `sdlc thread <issue>` (title, body and comments, each line of text prefixed `\| `; every author annotated `<login> (<ASSOCIATION>, trusted\|untrusted)`; an untrusted comment is replaced by `[withheld: comment by <login> (<ASSOCIATION>, untrusted) — text not shown]`, and an untrusted, unvouched issue's title and body by `[withheld: title and body by … — text not shown]`) | `gh issue view <n> --json body,comments` + `gh api repos/{owner}/{repo}/issues/<n> --jq .author_association`, then apply §3 by hand: ignore every comment whose `authorAssociation` is not trusted |
 | `history <issue>` | `sdlc context <issue>` — its `bounces:` line is the per-pair BOUNCE tally for the core's bounce cap (advisory; the failure *class* stays the worker's judgment); `sdlc thread <issue>` for the outcome records themselves. Both count trusted authors only | `gh issue view <n> --json comments`; keep trusted authors only (§3); filter first lines `sdlc:claim …` / `sdlc:emit …`; timeline for the boundary (§4) |
 | `dep-read` | inside `sdlc lanes` / `cycle-prep` | GraphQL pass (§6) |
@@ -149,7 +155,7 @@ fallback, normative for what the op must do.
 | `pr-list` / `pr-state` | inside `sdlc git-maint` / `conflict-scan` | §7 |
 | `lock-age <issue>` | `sdlc gate` (LIVE / REAP / CLEAR per wip issue, timeline-aged) | newest `sdlc:claim` comment timestamp; bare label → `labeled` timeline event; else unprovable |
 | `claim` | `sdlc claim <issue> <run-id> <lane> --verify` (exit 1 = lost race); `sdlc claim --next <lane> <run-id>` picks + claims (`claimed #n`, or exit 1 `idle`); on a lost race it edits **only your own** claim to `(superseded)`. An explicit claim of an untrusted, unvouched issue is refused before any write (`claim refused: #<n> is by <login> (<ASSOCIATION>, untrusted) and is not sdlc:vouched`); `--next` never picks one | check §3 first; add `sdlc:wip`; post `sdlc:claim <run-id> <lane>`; claim-verify (§4) over trusted comments only |
-| `emit` | `sdlc emit <issue> <run-id> <OUTCOME> [--to <stage>] --body <text>\|--body-file <file>` — posts `sdlc:emit <run-id> <OUTCOME>` + body, validates and swaps the stage label, `sdlc:needs-human` on PARK, closes on CLOSE, removes `sdlc:wip`; refuses if the run-id doesn't own the live claim | post the comment **with the marker line first**, then the label math by hand |
+| `emit` | `sdlc emit <issue> <run-id> <OUTCOME> [--to <stage>] --body <text>\|--body-file <file>` — posts `sdlc:emit <run-id> <OUTCOME>` + body, validates and swaps the stage label (dropping a leftover `sdlc:shipped`), on ship's terminal ADVANCE first adds `sdlc:shipped` in its own edit (before the comment and the removes; if that add fails, as when the label is missing, it refuses with nothing written: `emit refused: could not add sdlc:shipped to #<n> (…)`), `sdlc:needs-human` on PARK, closes on CLOSE, removes `sdlc:wip`; refuses if the run-id doesn't own the live claim | post the comment **with the marker line first**, then the label math by hand; on ship's terminal ADVANCE add `sdlc:shipped` before the comment, and stop if that fails |
 | `comment` | `sdlc comment <issue> <file>` | `gh issue comment <n> --body-file <file>` |
 | `write-section` | — | `gh issue view --json body` → splice your section → `gh issue edit <n> --body-file` |
 | `dep-edge` | — | §6 |
@@ -157,8 +163,8 @@ fallback, normative for what the op must do.
 | `close` | `sdlc emit … CLOSE` | `gh issue close <n> --comment …` |
 | `pr-open` | — | §7 |
 | `reap` | `sdlc gate --reap` (re-verifies each stale lock against live data before writing) | re-fetch the newest claim; still ≥ 2 h → remove `sdlc:wip` only and comment `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane.` |
-| `advance` | `sdlc advance <issue> <stage>` | re-read labels, then swap |
-| `stage-repair` | `sdlc stage-repair <issue>` for each issue on the lanes report's `enrol` line: re-reads labels and author trust, then adds `stage:intake` (`stage-repair: #<n> added stage:intake`); already staged → `stage-repair: #<n> skipped — already stage:<s> …`; refuses an untrusted unvouched, held, multi-stage or closed issue or a PR (`stage-repair refused: …`) | re-read labels and `author_association`; trusted or vouched, not `sdlc:hold`, zero stage labels → `gh issue edit <n> --add-label stage:intake` |
+| `advance` | `sdlc advance <issue> <stage>` (drops a leftover `sdlc:shipped`) | re-read labels, then swap; remove `sdlc:shipped` if present |
+| `stage-repair` | `sdlc stage-repair <issue>` for each issue on the lanes report's `enrol` line: re-reads labels and author trust, then adds `stage:intake` (`stage-repair: #<n> added stage:intake`); already staged → `stage-repair: #<n> skipped — already stage:<s> …`; refuses an untrusted unvouched, held, shipped (`sdlc:shipped`), multi-stage or closed issue or a PR (`stage-repair refused: …`) | re-read labels and `author_association`; trusted or vouched, not `sdlc:hold`, not `sdlc:shipped`, zero stage labels → `gh issue edit <n> --add-label stage:intake` |
 | `park` | — | `gh issue edit <n> --add-label sdlc:needs-human` + `sdlc-dispatch: …` comment |
 | `dep-migrate` | `sdlc deps --migrate --apply` (every `cycle-prep --apply`, the `=== deps-migrate ===` section, before `deps`; dry run without `--apply`); prose in an untrusted, unvouched issue's body is skipped (`deps --migrate: skipped #<n> — untrusted author, …`) | §6 per prose line, by hand, trusted or vouched issues only |
 | `readiness-derive` | `sdlc deps --apply` (every `cycle-prep --apply`); `LINT` lines: `label-only-blocked`, `cycle` | skip — the labels are optional |

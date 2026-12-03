@@ -20,10 +20,12 @@ core changes.
 2. **Spine form** — collapsed tail (ship opens the PR, merge closes) or explicit
    `ready → shipping → complete`.
 3. **Marker substrate** — what carries `stage:<name>`, `sdlc:wip`, `sdlc:needs-human`,
-   `sdlc:hold`, and the priority order. Names are canonical; the substrate is the binding's. Plus
-   the **author-trust rule**: who counts as a trusted author (read from server-side data, unknown
-   = untrusted), how a human vouches for an issue from anyone else, and how a comment's author is
-   read. A tracker that only trusted people can write to may say every author is trusted.
+   `sdlc:hold`, the shipped marker `sdlc:shipped` (collapsed tail only: set by ship's terminal
+   ADVANCE, never enrolled), and the priority order. Names are canonical; the substrate is the
+   binding's. Plus the **author-trust rule**: who counts as a trusted author (read from
+   server-side data, unknown = untrusted), how a human vouches for an issue from anyone else, and
+   how a comment's author is read. A tracker that only trusted people can write to may say every
+   author is trusted.
 4. **Lock-substrate class** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1) — append-only server-timestamped record
    (needs a claim-verify ritual and a named settled/live boundary event) or compare-and-swap (one
    conditional write). Plus how a lock's **age and owner are proven server-side** for the reaper.
@@ -58,7 +60,7 @@ Write-side, worker:
 | Op | Contract |
 |---|---|
 | `claim <issue> <run-id> <lane>` | refuse an issue that is neither by a trusted author nor vouched; otherwise take the lock: `sdlc:wip` on, owner + server timestamp recorded, ownership verified; non-zero / "lost" on a lost race. `next <lane> <run-id>` picks the next eligible issue by the binding's order and claims it. |
-| `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math, then lock release — atomically, refusing when `run-id` doesn't own the live claim. |
+| `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math (a stage-adding transition drops `sdlc:shipped`), then lock release — atomically, refusing when `run-id` doesn't own the live claim. Ship's terminal ADVANCE adds `sdlc:shipped` on its own before the marker line and writes nothing else if that add fails. |
 | `comment <issue> <body>` | protocol traffic on the comment channel. |
 | `write-section <issue> <heading> <body>` | create/replace one owned artifact section, preserving everything else. |
 | `dep-edge <dependent> <blocker>` | record a blocked-by edge. |
@@ -72,7 +74,7 @@ Write-side, dispatcher:
 |---|---|
 | `reap <issue>` | verify-before-write: re-prove the lock's age, then strip `sdlc:wip` only, leave every other marker, record the reap on the issue. |
 | `advance <issue> <stage>` | dispatcher-side stage swap (the conflict bounce), validated against the stage graph, verify-before-write. |
-| `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write; refuses an issue that is neither by a trusted author nor vouched, or is on `sdlc:hold`. |
+| `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write; refuses an issue that is neither by a trusted author nor vouched, is on `sdlc:hold`, or carries `sdlc:shipped`. |
 | `park <issue> <reason>` | `sdlc:needs-human` + comment (multi-stage, stalled worker, pass cap). |
 | `dep-migrate` | *(optional)* convert line-leading prose declarations (`Depends on #n`, `Blocked by #n`, `**Dependencies:** …`) in open-issue records into edges; idempotent; unresolvable references logged as skipped. Run every cycle and by intake. |
 | `readiness-derive` | *(optional)* rewrite derived readiness markers from edges + lint (edge-less `blocked`, cycles). |
