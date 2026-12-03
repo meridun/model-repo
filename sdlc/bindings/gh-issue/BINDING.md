@@ -184,7 +184,11 @@ fallback, normative for what the op must do.
 **Dispatcher shortcuts.** `sdlc cycle-prep --apply` runs the whole zero-judgment pre-dispatch
 sequence (mint → maint-lock → lanes → gate --reap → deps → sweep → git-maint → node-modules → worktree-sweep →
 conflict-scan → maint-release) and prints one delimited `=== section ===` report plus `run-id:` and
-`started:` lines — read Steps 0/0a from it, don't re-run the commands. With `--issue <N>` it is
+`started:` lines — read Steps 0/0a from it, don't re-run the commands. Without `--apply`,
+`cycle-prep` is a preview: `git-maint`, `node-modules`, `worktree-sweep`, `conflict-scan` and
+`deps` run dry, except that the machine lock is still taken and released, `git-maint` still runs
+`git fetch origin --prune` (remote-tracking refs only), and `gate --reap` still reaps.
+`sdlc git-maint` on its own is likewise a dry run unless given `--apply`. With `--issue <N>` it is
 the focused form (`focus.md`): only the `=== lanes ===` eligibility is filtered to #N, plus a
 `focus #N: …` verdict line; every other section stays global (`sdlc lanes --issue <N>` is the
 matching re-query). `sdlc node-modules [--apply]` is the Step 0a shared-install refresh on its

@@ -125,6 +125,12 @@ function fakeExec(responses = {}) {
 /** The fakeExec key for the issue-graph GraphQL query in a given state. */
 const graphqlKey = (states) => `api graphql states=${states}`;
 
+/** A git call that deletes a branch or moves a local ref (#44). */
+const isMutation = (c) =>
+  (c[0] === 'branch' && c[1] === '-D') ||
+  c[0] === 'pull' ||
+  (c[0] === 'fetch' && c.some((a) => a.includes(':')));
+
 /** A canned issue-graph GraphQL page (the shape `fetchIssueGraph` parses). */
 function graphqlPage(nodes) {
   return JSON.stringify({
@@ -3868,7 +3874,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     ...extra,
   });
   /** `root` is the main checkout: the common-dir probe answers `<root>/.git`. */
-  const idleGit = (root) => fakeExec({
+  const idleGit = (root, extra = {}) => fakeExec({
     'rev-parse --path-format=absolute --git-common-dir': `${path.join(root, '.git')}\n`,
     'rev-parse --abbrev-ref HEAD': `${DEFAULT_BRANCH}\n`,
     [`rev-parse ${DEFAULT_BRANCH}`]: 'abc123def\n',
@@ -3876,6 +3882,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     'branch -vv': '',
     'worktree list --porcelain': '',
     [`log -1 --format=%cI origin/${DEFAULT_BRANCH}`]: '2026-07-05T00:00:00+00:00\n',
+    ...extra,
   });
 
   it('runs the full sequence on an idle cycle: run-id first, delimited sections, lock released', () => {
@@ -4086,6 +4093,143 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }
+  });
+
+  it('#44: preview runs git-maint dry — no branch delete, no pull, no fetch <ref>:<ref>', () => {
+    const root = makeRoot();
+    try {
+      const logs = [];
+      const git = idleGit(root, { [`branch --merged ${DEFAULT_BRANCH}`]: '  old/1-merged\n' });
+      runSdlc(['cycle-prep'], { gh: idleGh(), git, log: (m) => logs.push(m), root });
+      const out = logs.join('\n');
+      assert.deepEqual(git.calls.filter(isMutation), []);
+      assert.ok(git.calls.some((c) => c.join(' ') === 'fetch origin --prune'));
+      assert.ok(out.includes('would prune (ancestry-merged): old/1-merged'), out);
+      assert.ok(out.includes('git-maint: dry run — re-run with --apply'), out);
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('#44: cycle-prep --apply passes --apply through to git-maint', () => {
+    const root = makeRoot();
+    try {
+      const logs = [];
+      const git = idleGit(root, { 'rev-parse --abbrev-ref HEAD': 'feat/9-work\n' });
+      runSdlc(['cycle-prep', '--apply'], { gh: idleGh(), git, log: (m) => logs.push(m), root });
+      assert.ok(
+        git.calls.some((c) => c.join(' ') === `fetch origin ${DEFAULT_BRANCH}:${DEFAULT_BRANCH}`),
+        JSON.stringify(git.calls),
+      );
+      assert.ok(!logs.join('\n').includes('git-maint: dry run'));
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('git-maint dry run vs --apply (#44)', () => {
+  const D = DEFAULT_BRANCH;
+  /**
+   * Fake git for git-maint: `D` is behind `origin/D` (a fast-forward unless
+   * `ff` is false); old/1-merged is a true ancestor, old/2-diverged is listed
+   * by `--merged` but fails the ancestry re-check; sq/3-squashed is gone
+   * upstream with a MERGED PR at its tip, sq/4-unconfirmed has an OPEN PR.
+   */
+  const maintGit = ({ current = 'feat/9-work', ff = true } = {}) => {
+    const merged = `  old/1-merged\n  old/2-diverged\n* ${current}\n  ${D}\n`;
+    const responses = {
+      'rev-parse --abbrev-ref HEAD': `${current}\n`,
+      [`rev-parse ${D}`]: 'aaaaaaaa11112222\n',
+      [`rev-parse origin/${D}`]: 'bbbbbbbb33334444\n',
+      [`branch --merged ${D}`]: merged,
+      [`branch --merged origin/${D}`]: merged,
+      'branch -vv':
+        '  sq/3-squashed 1234abc [origin/sq/3-squashed: gone] msg\n' +
+        '  sq/4-unconfirmed 5678def [origin/sq/4-unconfirmed: gone] msg\n',
+      'rev-parse sq/3-squashed': 'c0ffee\n',
+      'rev-parse sq/4-unconfirmed': 'deadbeef\n',
+    };
+    const calls = [];
+    const fn = (args) => {
+      calls.push(args);
+      if (args[0] === 'merge-base' && args[1] === '--is-ancestor') {
+        if (args[2] === D && args[3] === `origin/${D}` && !ff) throw new Error('exit 1');
+        if (args[2] === 'old/2-diverged') throw new Error('exit 1');
+        return '';
+      }
+      return responses[args.join(' ')] ?? '';
+    };
+    fn.calls = calls;
+    return fn;
+  };
+  const maintGh = () => fakeExec({
+    'pr view sq/3-squashed --json state,headRefOid': JSON.stringify({ state: 'MERGED', headRefOid: 'c0ffee' }),
+    'pr view sq/4-unconfirmed --json state,headRefOid': JSON.stringify({ state: 'OPEN', headRefOid: 'deadbeef' }),
+    'pr list --state open --json number,title,headRefName,mergeable,reviewDecision,isDraft': '[]',
+  });
+
+  it('bare git-maint is a dry run: fetches with prune, reports, mutates nothing', () => {
+    const git = maintGit();
+    const logs = [];
+    runSdlc(['git-maint'], { gh: maintGh(), git, log: (m) => logs.push(m) });
+    const out = logs.join('\n');
+    assert.deepEqual(git.calls.filter(isMutation), []);
+    assert.ok(git.calls.some((c) => c.join(' ') === 'fetch origin --prune'));
+    // Prune candidates are computed against the ref D would sit at after the ff.
+    assert.ok(git.calls.some((c) => c.join(' ') === `branch --merged origin/${D}`));
+    assert.ok(out.includes(`${D} update: would fast-forward aaaaaaaa..bbbbbbbb`), out);
+    assert.ok(out.includes('would prune (ancestry-merged): old/1-merged'), out);
+    assert.ok(out.includes('would prune (squash-merged): sq/3-squashed'), out);
+    assert.ok(out.includes('left (gone upstream, unconfirmed): sq/4-unconfirmed (pr OPEN, tip = head)'), out);
+    assert.ok(out.includes('open PRs: none'), out);
+    assert.equal(
+      logs[logs.length - 1],
+      `git-maint: dry run — re-run with --apply to update ${D} and delete the listed branches.`,
+    );
+    assert.ok(!/^pruned /m.test(out), out);
+  });
+
+  it('dry run with the default branch checked out issues no pull', () => {
+    const git = maintGit({ current: D });
+    runSdlc(['git-maint'], { gh: maintGh(), git, log: () => {} });
+    assert.deepEqual(git.calls.filter(isMutation), []);
+  });
+
+  it('--apply keeps today\'s behaviour: updates the default branch and deletes the confirmed branches', () => {
+    const git = maintGit();
+    const logs = [];
+    runSdlc(['git-maint', '--apply'], { gh: maintGh(), git, log: (m) => logs.push(m) });
+    const out = logs.join('\n');
+    const joined = git.calls.map((c) => c.join(' '));
+    assert.ok(joined.includes(`fetch origin ${D}:${D}`), JSON.stringify(joined));
+    assert.ok(!joined.some((c) => c.startsWith('pull')));
+    assert.deepEqual(
+      joined.filter((c) => c.startsWith('branch -D')),
+      ['branch -D old/1-merged', 'branch -D sq/3-squashed'],
+    );
+    assert.ok(joined.includes(`branch --merged ${D}`));
+    assert.ok(out.includes('pruned (ancestry-merged): old/1-merged'), out);
+    assert.ok(out.includes('pruned (squash-merged): sq/3-squashed'), out);
+    assert.ok(!out.includes('would '), out);
+    assert.ok(!out.includes('dry run'), out);
+  });
+
+  it('--apply with the default branch checked out pulls --ff-only', () => {
+    const git = maintGit({ current: D });
+    runSdlc(['git-maint', '--apply'], { gh: maintGh(), git, log: () => {} });
+    assert.ok(git.calls.some((c) => c.join(' ') === `pull --ff-only origin ${D}`));
+  });
+
+  it('dry run, not a fast-forward: reports the skip and computes candidates against the local branch', () => {
+    const git = maintGit({ ff: false });
+    const logs = [];
+    runSdlc(['git-maint'], { gh: maintGh(), git, log: (m) => logs.push(m) });
+    const joined = git.calls.map((c) => c.join(' '));
+    assert.ok(logs.includes(`${D} update: would skip (not a fast-forward)`), logs.join('\n'));
+    assert.ok(joined.includes(`branch --merged ${D}`));
+    assert.ok(!joined.includes(`branch --merged origin/${D}`));
+    assert.deepEqual(git.calls.filter(isMutation), []);
   });
 });
 
