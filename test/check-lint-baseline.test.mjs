@@ -408,6 +408,15 @@ describe('check-lint-baseline: exclusive detail file + malformed baseline (#43)'
     assert.ok(lines.at(-1).includes('x.json'));
   });
 
+  it('(w) reportBaselineFailure masks control characters in the path so next: stays the single last line', () => {
+    const { lines } = reportBaselineFailure(new Error('x'), 'a\nb\rc.json');
+    const split = lines.join('\n').split(/\r?\n|\r/);
+    assert.equal(split.length, 2);
+    assert.ok(lines.every((l) => !l.includes('\n') && !l.includes('\r')));
+    assert.ok(split.at(-1).startsWith(NEXT));
+    assert.ok(split.at(-1).includes('a?b?c.json'));
+  });
+
   it('(v) the CLI exits 2 on a malformed baseline with no stack trace (no ESLint needed)', () => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-cli-'));
     try {

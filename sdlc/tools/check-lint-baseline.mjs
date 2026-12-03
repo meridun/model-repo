@@ -135,6 +135,11 @@ function firstLine(message) {
   return String(message).split(/\r?\n|\r/)[0];
 }
 
+/** `text` with every control character (and U+2028/U+2029) replaced by `?`, so it stays one line. */
+function maskControls(text) {
+  return String(text ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '?');
+}
+
 /**
  * Read a committed baseline, or `{}` when absent (every rule then baselines at
  * 0, i.e. any error fails). An unreadable file, invalid JSON, or a value that
@@ -228,7 +233,7 @@ export function reportBaselineFailure(err, file) {
     code: 2,
     lines: [
       `lint-baseline: could not read baseline — ${firstLine(err?.message)}`,
-      `lint-baseline: next: fix or regenerate ${file} (from a clean, installed checkout: ` +
+      `lint-baseline: next: fix or regenerate ${maskControls(file)} (from a clean, installed checkout: ` +
         `${DEFAULT_UPDATE_HINT}; burn-down rules apply) and re-run; this is not a baseline verdict.`,
     ],
   };
@@ -298,8 +303,9 @@ export function reportLoadFailure(err) {
 
 /**
  * Run `reportCheck` and, on FAIL, write the full violation list to
- * `detailFile`. The file is created exclusively (flag `wx`: fails on any
- * existing path, symlinks included, and never follows one). `detailFile` may
+ * `detailFile`. The open uses flag `wx` (`O_CREAT | O_EXCL`), so it fails if
+ * anything already exists at the path; POSIX documents that `O_EXCL` also
+ * refuses a symlink at the path rather than following it. `detailFile` may
  * be a path or a factory returning one; a factory is called only on FAIL. A
  * failed factory or write degrades to the uncapped console list plus a
  * warning; the `next:` remediation stays the last line either way.
