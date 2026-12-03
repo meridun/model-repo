@@ -10,6 +10,8 @@ import assert from 'node:assert/strict';
 import os from 'os';
 import path from 'path';
 import fs from 'fs';
+import { spawnSync } from 'child_process';
+import { fileURLToPath } from 'url';
 
 import {
   DEFAULT_BRANCH,
@@ -82,6 +84,11 @@ import {
   REFUSAL_TAG,
   DEFAULT_NEXT,
   formatRefusal,
+  ERROR_TAG,
+  ERROR_EXIT_CODE,
+  DEFAULT_ERROR_NEXT,
+  formatFailure,
+  isDebugEnabled,
   TRUSTED_ASSOCIATIONS,
   VOUCHED_LABEL,
   isTrustedAssociation,
@@ -834,6 +841,118 @@ describe('runSdlc emit', () => {
       const middle = lines.slice(2, -1);
       assert.equal(middle.join('\n'), `\n${usage}`);
       assert.ok(middle.every((l) => !l.includes(REFUSAL_TAG)));
+    });
+  });
+
+  describe('formatFailure (#52)', () => {
+    const TAG = `sdlc: ${ERROR_TAG} `;
+    const NEXT = `${TAG}next: `;
+    const allTagged = (lines) => lines.every((l) => l.startsWith(TAG));
+
+    it('(a) constants: tag, exit code 70, one-line next', () => {
+      assert.equal(ERROR_TAG, 'SDLC-ERROR');
+      assert.equal(ERROR_EXIT_CODE, 70);
+      assert.ok(DEFAULT_ERROR_NEXT.length > 0);
+      assert.ok(!/[\r\n]/.test(DEFAULT_ERROR_NEXT));
+    });
+
+    it('(b) a plain Error gives one tagged line then the next line', () => {
+      assert.deepEqual(formatFailure(new Error('boom')), [
+        `${TAG}boom`,
+        `${NEXT}${DEFAULT_ERROR_NEXT}`,
+      ]);
+    });
+
+    it('(c) a multi-line message tags every line, no untagged line', () => {
+      const lines = formatFailure(new Error('a\nb\r\nc'));
+      assert.deepEqual(lines, [`${TAG}a`, `${TAG}b`, `${TAG}c`, `${NEXT}${DEFAULT_ERROR_NEXT}`]);
+    });
+
+    it('(d) non-Error throws are tagged and never throw', () => {
+      const nullProto = Object.create(null);
+      const cases = [
+        ['a string', 'a string'],
+        [{ toString: () => 'obj' }, 'obj'],
+        [nullProto, 'non-Error value thrown'],
+        [undefined, 'unknown error'],
+        [null, 'unknown error'],
+        ['', 'unknown error'],
+        [42, '42'],
+      ];
+      for (const [value, text] of cases) {
+        const lines = formatFailure(value);
+        assert.deepEqual(lines, [`${TAG}${text}`, `${NEXT}${DEFAULT_ERROR_NEXT}`]);
+      }
+      const multi = formatFailure('x\ny');
+      assert.deepEqual(multi, [`${TAG}x`, `${TAG}y`, `${NEXT}${DEFAULT_ERROR_NEXT}`]);
+    });
+
+    it('(e) an Error with an empty message falls back to its name', () => {
+      assert.deepEqual(formatFailure(new TypeError('')), [
+        `${TAG}TypeError`,
+        `${NEXT}${DEFAULT_ERROR_NEXT}`,
+      ]);
+    });
+
+    it('(f) no stack by default; debug appends the stack after next', () => {
+      const err = new Error('boom');
+      err.stack = 'Error: boom\n    at frame (file.mjs:1:1)';
+      const plain = formatFailure(err);
+      assert.ok(allTagged(plain));
+      assert.ok(!plain.join('\n').includes('    at '));
+      const debug = formatFailure(err, { debug: true });
+      assert.deepEqual(debug.slice(0, 2), plain);
+      assert.deepEqual(debug.slice(2), ['Error: boom', '    at frame (file.mjs:1:1)']);
+      assert.deepEqual(formatFailure('str', { debug: true }), formatFailure('str'));
+    });
+
+    it('(g) isDebugEnabled: non-empty and not 0', () => {
+      assert.equal(isDebugEnabled({ SDLC_DEBUG: '1' }), true);
+      assert.equal(isDebugEnabled({ SDLC_DEBUG: 'true' }), true);
+      assert.equal(isDebugEnabled({}), false);
+      assert.equal(isDebugEnabled({ SDLC_DEBUG: '' }), false);
+      assert.equal(isDebugEnabled({ SDLC_DEBUG: '0' }), false);
+      assert.equal(isDebugEnabled(undefined), false);
+    });
+
+    describe('entry point (child process)', () => {
+      const cli = fileURLToPath(new URL('../sdlc/bindings/gh-issue/sdlc.mjs', import.meta.url));
+      // An empty PATH makes the first `git` call fail with a raw ENOENT — offline, deterministic.
+      const run = (extra = {}) =>
+        spawnSync(process.execPath, [cli, 'context', '1'], {
+          cwd: os.tmpdir(),
+          env: { SystemRoot: process.env.SystemRoot ?? '', PATH: '', ...extra },
+          encoding: 'utf8',
+        });
+
+      it('(h) a non-SdlcError exits 70 with tagged lines and no stack', () => {
+        const res = run();
+        assert.equal(res.status, ERROR_EXIT_CODE, res.stderr);
+        const lines = res.stderr.split(/\r?\n/).filter((l) => l !== '');
+        assert.ok(lines.length >= 2, res.stderr);
+        assert.ok(allTagged(lines), res.stderr);
+        assert.equal(lines.at(-1), `${NEXT}${DEFAULT_ERROR_NEXT}`);
+        assert.ok(!/^\s+at /m.test(res.stderr), res.stderr);
+      });
+
+      it('(i) SDLC_DEBUG=1 also prints the stack; 0 does not', () => {
+        const res = run({ SDLC_DEBUG: '1' });
+        assert.equal(res.status, ERROR_EXIT_CODE, res.stderr);
+        assert.ok(/^\s+at /m.test(res.stderr), res.stderr);
+        const off = run({ SDLC_DEBUG: '0' });
+        assert.equal(off.status, ERROR_EXIT_CODE, off.stderr);
+        assert.ok(!/^\s+at /m.test(off.stderr), off.stderr);
+      });
+
+      it('(j) an SdlcError still exits 1 with the refusal tag', () => {
+        const res = spawnSync(process.execPath, [cli, 'nosuchcommand'], {
+          cwd: os.tmpdir(),
+          encoding: 'utf8',
+        });
+        assert.equal(res.status, 1);
+        assert.ok(res.stderr.startsWith(`sdlc: ${REFUSAL_TAG} unknown command "nosuchcommand"`));
+        assert.ok(!res.stderr.includes(ERROR_TAG));
+      });
     });
   });
 
