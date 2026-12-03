@@ -28,6 +28,10 @@
  *      (which enforce it), or the mention-rule anchor (`mention, not a marker`)
  *      missing from any of the same three files. A missing file counts as
  *      missing both anchors.
+ *   8. A doc's optional-key list falling out of step with the optional keys in
+ *      sdlc/PROFILE.md (`PROFILE_OPTIONAL_KEY_DOCS`: the adoption guide's
+ *      table, the gh-issue worked example, the Composability profile skeleton).
+ *      A missing doc or region counts as missing every key.
  *
  * Intentionally dumb: line counts + a reference regex, no markdown parsing.
  *
@@ -72,6 +76,85 @@ export const CLARIFICATION_MARKER_FILES = [
   'sdlc/lanes/intake.md',
   'sdlc/lanes/design.md',
 ];
+
+// Docs whose optional-key lists must name every optional key in sdlc/PROFILE.md
+// (rule 8, issue #63). Each region runs from the first line matching `start` to
+// the first later line matching `end` that follows a table row in the region.
+export const PROFILE_OPTIONAL_KEY_DOCS = [
+  // The optional-keys table, from its lead-in line to the blank line after the table.
+  { path: 'docs/Development_SdlcAdoption.md', start: /^Optional keys/, end: /^\s*$/ },
+  // The worked example's whole `## Keys` section.
+  { path: 'docs/Development_SdlcProfileExample.md', start: /^## Keys\s*$/, end: /^## / },
+  // The `| optional…` rows of the profile skeleton.
+  { path: 'docs/Development_SdlcComposability.md', start: /^\| optional/, end: /^(?!\| optional)/ },
+];
+
+// Shorthand the profile skeleton uses for keys it lists together (explicit, not fuzzy).
+const OPTIONAL_KEY_ALIASES = {
+  MIGRATE_DOWN_CMD: 'MIGRATIONS_DIR (+ down/up/dump)',
+  MIGRATE_UP_CMD: 'MIGRATIONS_DIR (+ down/up/dump)',
+  SCHEMA_DUMP: 'MIGRATIONS_DIR (+ down/up/dump)',
+};
+
+const isTableRow = (line) => line.trimStart().startsWith('|');
+
+/** Optional key names from the table under the `Optional` line of sdlc/PROFILE.md. */
+export function extractProfileOptionalKeys(profileText) {
+  const lines = String(profileText ?? '').split(/\r?\n/);
+  const at = lines.findIndex((l) => l.startsWith('Optional'));
+  if (at === -1) {
+    return [];
+  }
+  const keys = [];
+  let seenTable = false;
+  for (const line of lines.slice(at + 1)) {
+    if (!isTableRow(line)) {
+      if (seenTable) {
+        break; // end of the table
+      }
+      continue; // lead-in prose or blank lines before the table
+    }
+    seenTable = true;
+    const firstCell = line.split('|')[1] ?? '';
+    for (const m of firstCell.matchAll(/`([A-Z][A-Z0-9_]*)`/g)) {
+      keys.push(m[1]);
+    }
+  }
+  return keys;
+}
+
+/** The text of one `PROFILE_OPTIONAL_KEY_DOCS` region in `text`, or null when absent. */
+export function extractKeyRegion(text, region) {
+  const lines = String(text ?? '').split(/\r?\n/);
+  const at = lines.findIndex((l) => region.start.test(l));
+  if (at === -1) {
+    return null;
+  }
+  let seenTable = false;
+  let stop = lines.length;
+  for (let i = at; i < lines.length; i++) {
+    if (seenTable && i > at && region.end.test(lines[i])) {
+      stop = i;
+      break;
+    }
+    if (isTableRow(lines[i])) {
+      seenTable = true;
+    }
+  }
+  return lines.slice(at, stop).join('\n');
+}
+
+/** Keys of `keys` not listed in `regionText` (null = region not found: every key). */
+export function missingOptionalKeys(keys, regionText) {
+  if (typeof regionText !== 'string') {
+    return [...keys];
+  }
+  return keys.filter((key) => {
+    const word = new RegExp(`(?<![A-Za-z0-9_])${key}(?![A-Za-z0-9_])`);
+    const alias = OPTIONAL_KEY_ALIASES[key];
+    return !word.test(regionText) && !(alias && regionText.includes(alias));
+  });
+}
 
 /** Paths of `{path, text}` entries whose text lacks the literal `marker`, in input order. */
 export function filesMissingMarker(entries, marker) {
@@ -340,6 +423,29 @@ async function main() {
       `${rel}: does not state the clarification mention rule "${CLARIFICATION_MENTION_ANCHOR}" ` +
         '(rule 7). The marker syntax inside code is a mention and never blocks ADVANCE.',
     );
+  }
+
+  // Rule 8: the docs' optional-key lists name every optional key in sdlc/PROFILE.md.
+  let optionalKeys = [];
+  try {
+    optionalKeys = extractProfileOptionalKeys(await fs.readFile(path.join(SDLC_DIR, 'PROFILE.md'), 'utf8'));
+  } catch {
+    errors.push('sdlc/PROFILE.md: unreadable, so the optional-key lists cannot be checked (rule 8).');
+  }
+  for (const doc of PROFILE_OPTIONAL_KEY_DOCS) {
+    let text = null;
+    try {
+      text = await fs.readFile(path.join(ROOT, ...doc.path.split('/')), 'utf8');
+    } catch {
+      // Missing file — its region is absent, so every key counts as missing.
+    }
+    const missing = missingOptionalKeys(optionalKeys, text === null ? null : extractKeyRegion(text, doc));
+    if (missing.length > 0) {
+      errors.push(
+        `${doc.path}: its optional-key list misses ${missing.join(', ')} (rule 8). ` +
+          'Keep it in step with the optional keys in sdlc/PROFILE.md.',
+      );
+    }
   }
 
   if (errors.length > 0) {

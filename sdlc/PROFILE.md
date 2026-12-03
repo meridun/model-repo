@@ -2,8 +2,8 @@
 
 **The one file adoption fills.** Every `<KEY>` a prompt in this tree names resolves to a row of
 § Keys; the binding chosen here says how every abstract operation is performed; the variation
-points and deviations make drift audits against `docs/Development_SdlcComposability.md` mechanical. Worked
-examples: `docs/Development_SdlcProfileExample.md` in the framework repo.
+points and deviations make drift audits against `docs/Development_SdlcComposability.md` mechanical.
+Worked examples: `docs/Development_SdlcProfileExample.md` in the framework repo.
 
 Spec version: `<SPEC_VERSION>` — the framework tag this profile was written against.
 

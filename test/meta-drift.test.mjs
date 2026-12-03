@@ -7,12 +7,16 @@ import {
   CLARIFICATION_MARKER_FILES,
   CLARIFICATION_MENTION_ANCHOR,
   exceedsLineCap,
+  extractKeyRegion,
+  extractProfileOptionalKeys,
   extractCavemanHookRule,
   extractCavemanSection,
   fileLineCount,
   filesMissingMarker,
   findIndexEolViolations,
   L1_LINE_CAP,
+  missingOptionalKeys,
+  PROFILE_OPTIONAL_KEY_DOCS,
   SKILL_LINE_CAP,
 } from '../scripts/check-meta-drift.mjs';
 
@@ -137,4 +141,75 @@ test('the live core files state the mention rule', () => {
   }));
   assert.equal(entries.length, 3);
   assert.deepEqual(filesMissingMarker(entries, CLARIFICATION_MENTION_ANCHOR), []);
+});
+
+const PROFILE_FIXTURE = [
+  '# Profile',
+  '',
+  'Required:',
+  '',
+  '| Key | Value |',
+  '|---|---|',
+  '| `BINDING` | `gh-issue` |',
+  '',
+  'Optional — an unbound key means the step is skipped:',
+  '',
+  '| Key | Value | Meaning |',
+  '|---|---|---|',
+  '| `DOCS_ROOT` | `docs/` | docs root |',
+  '| `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | | roll back / forward |',
+  '| `SCHEMA_DUMP` | | dump |',
+  '',
+  '## Variation points',
+  '',
+  '| `NOT_A_KEY` | x |',
+].join('\n');
+
+test('extractProfileOptionalKeys reads the Optional table, both names of a two-name cell', () => {
+  assert.deepEqual(extractProfileOptionalKeys(PROFILE_FIXTURE), [
+    'DOCS_ROOT',
+    'MIGRATE_DOWN_CMD',
+    'MIGRATE_UP_CMD',
+    'SCHEMA_DUMP',
+  ]);
+});
+
+test('missingOptionalKeys reports a dropped key and matches whole words only', () => {
+  const keys = ['DOCS_ROOT', 'LINT_RATCHET_CMD'];
+  assert.deepEqual(missingOptionalKeys(keys, '| `DOCS_ROOT` | x |\n| `LINT_RATCHET_CMDX` | y |'), [
+    'LINT_RATCHET_CMD',
+  ]);
+  assert.deepEqual(missingOptionalKeys(keys, '| `DOCS_ROOT` | `LINT_RATCHET_CMD` |'), []);
+});
+
+test('missingOptionalKeys honours the skeleton down/up/dump alias', () => {
+  const keys = ['MIGRATIONS_DIR', 'MIGRATE_DOWN_CMD', 'MIGRATE_UP_CMD', 'SCHEMA_DUMP'];
+  assert.deepEqual(missingOptionalKeys(keys, '| optional: MIGRATIONS_DIR (+ down/up/dump) · X |'), []);
+  assert.deepEqual(missingOptionalKeys(keys, '| optional: MIGRATIONS_DIR · X |'), [
+    'MIGRATE_DOWN_CMD',
+    'MIGRATE_UP_CMD',
+    'SCHEMA_DUMP',
+  ]);
+});
+
+test('missingOptionalKeys reports every key when the region is absent', () => {
+  assert.deepEqual(missingOptionalKeys(['A_KEY', 'B_KEY'], null), ['A_KEY', 'B_KEY']);
+});
+
+test('extractKeyRegion stops at the end line after the table, and is null without a start', () => {
+  const region = { start: /^Optional/, end: /^\s*$/ };
+  const text = 'x\nOptional keys:\n\n| `A_KEY` |\n| `B_KEY` |\n\n| `C_KEY` |\n';
+  assert.equal(extractKeyRegion(text, region), 'Optional keys:\n\n| `A_KEY` |\n| `B_KEY` |');
+  assert.equal(extractKeyRegion('nothing here', region), null);
+});
+
+test('the live docs list every optional key in sdlc/PROFILE.md (rule 8)', () => {
+  const read = (p) => readFileSync(new URL(`../${p}`, import.meta.url), 'utf8');
+  const keys = extractProfileOptionalKeys(read('sdlc/PROFILE.md'));
+  assert.ok(keys.includes('LINT_RATCHET_CMD') && keys.includes('TOKEN_TOOL'), keys.join(','));
+  assert.equal(PROFILE_OPTIONAL_KEY_DOCS.length, 3);
+  for (const doc of PROFILE_OPTIONAL_KEY_DOCS) {
+    const missing = missingOptionalKeys(keys, extractKeyRegion(read(doc.path), doc));
+    assert.deepEqual(missing, [], `${doc.path} misses ${missing.join(', ')}`);
+  }
 });

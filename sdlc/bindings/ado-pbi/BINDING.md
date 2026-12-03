@@ -1,10 +1,10 @@
 # Binding: `ado-pbi` — Azure DevOps, PBI / Task, single repo
 
 > **Status: proposed.** This is the single-repo degenerate form of
-> [`ado-feature`](../ado-feature/BINDING.md) (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2: "the issue is
-> simultaneously the Feature and its only child") for mono-repos and smaller projects where **a
-> single PBI is shippable**. It has no production lineage yet. Everything not stated here is
-> inherited from `ado-feature` verbatim; the first adoption should validate the deltas below and
+> [`ado-feature`](../ado-feature/BINDING.md) (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2:
+> "the issue is simultaneously the Feature and its only child") for mono-repos and smaller projects
+> where **a single PBI is shippable**. It has no production lineage yet. Everything not stated here
+> is inherited from `ado-feature` verbatim; the first adoption should validate the deltas below and
 > port what it learns back to this file.
 
 ## 1. Unit of work
