@@ -24,7 +24,7 @@ Spec version: `model-repo v0.1.0`
 | `BUILD_CMD` · `TEST_CMD` · `FULL_SUITE_CMD` · `LINT_CMD` · `SMOKE_CMD` | per repo *(declare the concrete commands in the real profile; each child PBI verifies to its own repo's bar)* |
 | `LANG_CONVENTIONS` · `INVARIANTS` · `DECISION_RECORD` · `DOCS_SINKS` | per repo / project *(declare in the real profile)* |
 | `DESIGN_ARTIFACTS` | version-controlled storyboards: real page context, affected views/states, responsiveness, accessibility |
-| `KNOWN_ENV_LIMITS` · `DEP_AUDIT_CMD` · `MIGRATIONS_DIR` (+ down/up/dump) · `DOCS_ROOT` · `DOC_DOMAINS` · `TOKEN_TOOL` | *(declare or leave unbound)* |
+| `KNOWN_ENV_LIMITS` · `DEP_AUDIT_CMD` · `MIGRATIONS_DIR` (+ down/up/dump) · `DOCS_ROOT` · `DOC_DOMAINS` · `TOKEN_TOOL` · `TELEMETRY_ENV` | *(declare or leave unbound)* |
 | `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(declare or leave unbound)* |
 
 ## Variation points

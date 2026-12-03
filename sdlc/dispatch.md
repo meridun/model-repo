@@ -490,6 +490,11 @@ Finish with:
   `subagent_tokens` figure, including any resumes) — one line, `tokens: <lane> <n>k / … / total
   <n>k`. This is the trend line for spotting cost regressions across cycles. A stopped worker
   whose figure the harness did not report shows `unknown`.
+- Telemetry (`<TELEMETRY_ENV>`): unbound → `telemetry: off`. Bound → `telemetry: on — session
+  <the harness's session id, or unknown> / run-id <run-id>`, then `workers: <lane> <agent id> /
+  …`, each worker's harness agent ID (the one its completion returned), with `unknown` where the
+  harness gave none (Claude Code: the session id and the agent id it returns on completion).
+  These two lines tie an exported telemetry series to this cycle and to each lane.
 - Budget caps (per-lane dispatch step 5) — one line with each cap's bound value, or `unbound`
   for a key the profile leaves unset (that cap was not applied), e.g. `caps: pass tokens 100k /
   pass duration 45 min / cycle tokens unbound`. Then one line per trip: a pass cap as

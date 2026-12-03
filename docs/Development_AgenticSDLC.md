@@ -366,7 +366,10 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   block is a recorded contract violation with prose fallback. Optional budget caps
   (`PASS_TOKEN_CAP`, `PASS_DURATION_CAP_MIN`, `CYCLE_TOKEN_CAP`) bound the spend: a pass over
   its token cap (judged when it ends) or stopped past its duration cap (when the dispatcher next
-  checks) parks the issue it held, and a cycle at its token cap spawns no more workers.
+  checks) parks the issue it held, and a cycle at its token cap spawns no more workers. An
+  optional `TELEMETRY_ENV` records where the dispatcher's launch environment exports Claude Code
+  cost and tool-error telemetry; the digest's telemetry line ties that series to cycles and lanes
+  ([adoption § 8a](Development_SdlcAdoption.md#8a-dispatch-telemetry-optional)).
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
   filtered to one issue via `cycle-prep --issue <N>`. Because the dispatcher re-runs a lane

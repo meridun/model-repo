@@ -42,6 +42,7 @@ Spec version: `model-repo v0.1.0`
 | `LESSONS_DIR` | `docs/lessons` |
 | `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(none)* |
 | `TOKEN_TOOL` | *(none)* |
+| `TELEMETRY_ENV` | *(none)* |
 
 ## Variation points
 

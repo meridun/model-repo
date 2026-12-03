@@ -105,6 +105,7 @@ does):
 | `PASS_DURATION_CAP_MIN` | *(dispatch)* minutes a worker pass may run before it is stopped | `45` |
 | `CYCLE_TOKEN_CAP` | *(dispatch)* token total after which a cycle spawns no worker | `500000` |
 | `TOKEN_TOOL` | shell-output compactor — either an explicit prefix on every command, or a transparent shell wrapper (see `.github/agents/sdlc-worker.agent.md` for the two binding modes) | `tok` |
+| `TELEMETRY_ENV` | *(dispatch)* where the dispatcher's launch environment enables Claude Code telemetry, plus the static resource tag; never the secret itself. Unbound → no telemetry and the digest says `telemetry: off`. Content stays redacted (§ 8a) | `scheduled task environment: CLAUDE_CODE_ENABLE_TELEMETRY=1, OTLP exporters, OTEL_RESOURCE_ATTRIBUTES=sdlc.project=acme` |
 
 `INVARIANTS` is the one that most repays effort — it is the shared acceptance criterion build
 implements to, verify exercises, and audit reviews for. Be specific and concrete.
@@ -281,6 +282,59 @@ withholds their text. Never put `sdlc:vouched` in an issue template. See the bin
 CLI-scripted — a dispatch failure is systemic (a whole cycle misroutes), not per-issue like a worker
 failure. Consider dropping it to a small model (haiku-class) only after the worktree sweep and
 conflict scan are scripted too and you've observed several clean cycles.
+
+### 8a. Dispatch telemetry (optional)
+
+The digest's token line is one figure per cycle. For a durable per-lane record of cost and tool
+errors across cycles, bind `TELEMETRY_ENV` and export Claude Code's OpenTelemetry data to a
+collector. The key does two things: it records where the dispatcher's launch environment sets
+the variables below, and it makes the digest write its telemetry lines. Nothing in the pipeline
+sets, reads or checks these variables.
+
+Set them where the dispatcher **process** starts — the scheduled task's or launcher's
+environment, or a Claude Code settings `env` block you own. A worker or the dispatcher never sets
+them mid-session; they take effect only at process start.
+
+- `CLAUDE_CODE_ENABLE_TELEMETRY=1` — required.
+- `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` — e.g. `otlp`. Per-lane figures need the logs
+  exporter (events); metrics alone cannot split by lane.
+- `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT` — your collector.
+- `OTEL_EXPORTER_OTLP_HEADERS` — auth headers. Keep them in the machine environment or an
+  uncommitted user-level or local settings file, never in `PROFILE.md`, a doc, the digest or a
+  checked-in settings file.
+- `OTEL_RESOURCE_ATTRIBUTES` — one static tag, e.g. `sdlc.project=acme`, so a shared collector
+  can filter the pipeline's sessions. Comma-separated `key=value`; no spaces, commas or quotes in
+  values.
+
+**Keep content redacted — that is the default, and it must stay.** Never set any of
+`OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`,
+`OTEL_LOG_TOOL_CONTENT` or `OTEL_LOG_RAW_API_BODIES`; each is off by default and each would ship
+prompt, response or tool content (issue text included) to the collector. Some identity data is
+attached regardless: events and metrics carry `user.email` and account identifiers by default, so
+point the exporter only at a collector you control.
+
+**What can be tagged, plainly.** The variables are process-level, and the workers are subagents
+inside the dispatcher's one process, so a resource attribute holds one value for the whole cycle.
+It cannot carry a lane, and it cannot carry the run-id, which `cycle-prep` mints after the process
+starts. The agent name does not separate lanes either: every worker is the same agent type, and a
+user-defined agent name is redacted unless `OTEL_LOG_TOOL_DETAILS` is set, which the rule above
+forbids. What does work:
+
+- **Per cycle:** the standard `session.id` attribute — the dispatcher's session. The digest's
+  `telemetry: on — session <id> / run-id <run-id>` line maps it to the run-id.
+- **Per lane:** the `agent_id` attribute on a subagent's own events. The digest's
+  `workers: <lane> <agent id> / …` line maps each lane to the agent ID its completion returned.
+- Join the exported events on those IDs: `claude_code.api_request` (`cost_usd`, token counts) for
+  cost and tokens, `claude_code.tool_result` (`success`, `error_type`) for tool-error rates,
+  `claude_code.api_error` for API errors, and `claude_code.subagent_completed` (`duration_ms`,
+  `total_tool_uses`) for pass duration and tool use.
+- The metrics `claude_code.cost.usage` (USD) and `claude_code.token.usage` (attribute `type`:
+  `input`, `output`, `cacheRead`, `cacheCreation`) give per-cycle totals, split only main versus
+  subagent (`query_source`) — not per lane.
+
+Sources: [Claude Code monitoring](https://code.claude.com/docs/en/monitoring-usage),
+[environment variables](https://code.claude.com/docs/en/env-vars),
+[subagents](https://code.claude.com/docs/en/sub-agents).
 
 ## 9. Watch the first few cycles
 
