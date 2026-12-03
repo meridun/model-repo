@@ -31,11 +31,15 @@ Spec version: `model-repo v0.1.0`
 | `DOCS_SINKS` | `README.md` + the `docs/` tree |
 | `DESIGN_ARTIFACTS` | competing storyboards under `docs/mockups/` per its README |
 | `KNOWN_ENV_LIMITS` | *(none declared)* |
+| `LINT_RATCHET_CMD` | `npm run lint:baseline` |
 | `DEP_AUDIT_CMD` | `npm audit --json` |
 | `MIGRATIONS_DIR` | `db/migrations/` |
 | `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | `dbmate down` / `dbmate up` |
 | `SCHEMA_DUMP` | `db/schema.sql` |
 | `DOCS_ROOT` / `DOC_DOMAINS` | `docs/` / `Architecture_*, Testing_*, UserGuide_*` |
+| `SDLC_DOCS` | `docs` |
+| `DOCS_SKILL` | `acme-doc-tiers` |
+| `LESSONS_DIR` | `docs/lessons` |
 | `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(none)* |
 | `TOKEN_TOOL` | *(none)* |
 
