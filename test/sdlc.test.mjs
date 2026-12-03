@@ -34,6 +34,9 @@ import {
   planGate,
   planMaintLock,
   planClaimVerify,
+  liveClaimOwner,
+  isValidRunId,
+  formatOwner,
   lastLabeledAt,
   lastUnlabeledAt,
   computeLanes,
@@ -3988,6 +3991,579 @@ describe('runSdlc gate --reap verify-before-write', () => {
     runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
     assert.ok(logs.join('\n').includes('reap skipped — fresh claim'));
     assert.equal(gh.calls.some((c) => c[0] === 'issue' && c[1] === 'edit'), false);
+  });
+});
+
+// --- #62: the live claim's owner, and the owner-scoped release ------------------
+
+/** The fakeExec key for an issue's timeline read. */
+const timelineKey = (n) => `api repos/{owner}/{repo}/issues/${n}/timeline --paginate`;
+/** Only the writes (`issue comment` / `issue edit` / `issue close`) from fakeExec calls. */
+const writesOf62 = (calls) => calls.filter((c) => c[0] === 'issue'
+  && (c[1] === 'comment' || c[1] === 'edit' || c[1] === 'close'));
+/** A fake gh whose call for `key` throws; every call is still recorded. */
+function failingOn(responses, ...keys) {
+  const inner = fakeExec(responses);
+  const fn = (args) => {
+    if (keys.includes(args.join(' '))) {
+      inner.calls.push(args);
+      throw new Error('gh exploded\nstack');
+    }
+    return inner(args);
+  };
+  fn.calls = inner.calls;
+  return fn;
+}
+
+describe('liveClaimOwner (#62)', () => {
+  const t = (min) => new Date(Date.UTC(2026, 6, 9, 12, min)).toISOString();
+  const claim = (run, min, extra = {}) => ({
+    body: `sdlc:claim ${run} build`, createdAt: t(min), ...extra,
+  });
+
+  it('no claim → null', () => {
+    assert.equal(liveClaimOwner([]), null);
+    assert.equal(liveClaimOwner(undefined), null);
+    assert.equal(liveClaimOwner(trusted([{ body: 'just a remark', createdAt: t(0) }])), null);
+  });
+
+  it('one claim → its run-id', () => {
+    assert.equal(liveClaimOwner(trusted([claim('run-a', 1)])), 'run-a');
+  });
+
+  it('two racing claims → the earliest; a tie → the lower run-id', () => {
+    assert.equal(liveClaimOwner(trusted([claim('run-b', 1), claim('run-a', 2)])), 'run-b');
+    assert.equal(liveClaimOwner(trusted([claim('run-b', 1), claim('run-a', 1)])), 'run-a');
+  });
+
+  it('a settled claim is not the owner (emit, legacy outcome, reap, release)', () => {
+    const settles = [
+      'sdlc:emit run-a CONTINUE', 'PARK', 'sdlc-dispatch: reaped stale sdlc:wip lock',
+      'sdlc-dispatch: released sdlc:wip lock owned by run-a',
+    ];
+    for (const body of settles) {
+      const comments = trusted([claim('run-a', 1), { body, createdAt: t(2) }]);
+      assert.equal(liveClaimOwner(comments), null, body);
+    }
+  });
+
+  it('reaped (or released) then re-claimed → the new claim owns it', () => {
+    for (const body of ['sdlc-dispatch: reaped stale', 'sdlc-dispatch: released sdlc:wip']) {
+      const comments = trusted([
+        claim('run-dead', 0), { body, createdAt: t(1) }, claim('run-new', 2),
+      ]);
+      assert.equal(liveClaimOwner(comments), 'run-new', body);
+    }
+  });
+
+  it('a superseded claim is never the owner, even when it is the earliest left', () => {
+    const superseded = (run, min) => ({
+      body: `sdlc:claim ${run} build (superseded)`, createdAt: t(min),
+    });
+    // The normal case: the winner's claim stands, the loser's is superseded.
+    assert.equal(liveClaimOwner(trusted([claim('run-a', 1), superseded('run-b', 2)])), 'run-a');
+    // The winner's claim is gone: the loser walked away, so nobody owns it.
+    assert.equal(liveClaimOwner(trusted([superseded('run-b', 1)])), null);
+    // A tie the loser lost on run-id order is still the loser's.
+    assert.equal(liveClaimOwner(trusted([superseded('run-a', 1), claim('run-b', 1)])), 'run-b');
+    // A later live claim is not blocked by an earlier superseded one.
+    assert.equal(liveClaimOwner(trusted([superseded('run-b', 1), claim('run-c', 3)])), 'run-c');
+    // …and the superseded run-id may not emit (planClaimVerify shares the rule).
+    const r = planClaimVerify(trusted([superseded('run-b', 1)]), 'run-b');
+    assert.equal(r.won, false);
+    assert.equal(r.reason, 'own claim not found');
+  });
+
+  it('only the exact body markClaimSuperseded writes counts as superseded', () => {
+    const one = (body) => liveClaimOwner(trusted([{ body, createdAt: t(1) }]));
+    // Exactly `sdlc:claim <run-id> <lane> (superseded)`: excluded.
+    assert.equal(one('sdlc:claim run-a build (superseded)'), null);
+    // Anything else that merely mentions it is still a live claim.
+    for (const body of [
+      'sdlc:claim run-a build\n(superseded)',
+      'sdlc:claim run-a build\n\nsdlc:claim run-a build (superseded)',
+      'sdlc:claim run-a build (superseded) — note',
+      'sdlc:claim run-a build (superseded)\nmore',
+      'sdlc:claim run-a (superseded)',
+      'sdlc:claim run-a  build (superseded)',
+      'sdlc:claim run-a build (superseded) ',
+    ]) {
+      assert.equal(one(body), 'run-a', JSON.stringify(body));
+    }
+  });
+
+  it('a claim at or before the boundary is not the owner', () => {
+    const comments = trusted([claim('run-a', 1), claim('run-b', 3)]);
+    assert.equal(liveClaimOwner(comments, t(1)), 'run-b');
+    assert.equal(liveClaimOwner(comments, t(3)), null);
+    assert.equal(liveClaimOwner(comments, t(0)), 'run-a');
+  });
+
+  it('an untrusted claim (or settle marker) is ignored', () => {
+    for (const assoc of ['NONE', 'CONTRIBUTOR', null, undefined, 'owner']) {
+      const forged = claim('run-evil', 0, { authorAssociation: assoc });
+      assert.equal(liveClaimOwner([forged]), null, String(assoc));
+      assert.equal(liveClaimOwner([forged, ...trusted([claim('run-a', 1)])]), 'run-a');
+      const fakeRelease = {
+        body: 'sdlc-dispatch: released sdlc:wip lock owned by run-a', createdAt: t(2),
+        authorAssociation: assoc,
+      };
+      assert.equal(liveClaimOwner([...trusted([claim('run-a', 1)]), fakeRelease]), 'run-a');
+    }
+  });
+
+  it('agrees with planClaimVerify: the owner is exactly the run-id whose emit wins', () => {
+    const fixtures = [
+      [trusted([claim('run-a', 1), claim('run-b', 2)]), null],
+      [trusted([claim('run-b', 1), claim('run-a', 1)]), null],
+      [trusted([claim('run-a', 1), { body: 'sdlc:emit run-a PARK', createdAt: t(2) }]), null],
+      [trusted([claim('run-a', 1), claim('run-b', 3)]), t(2)],
+      [trusted([{ body: 'sdlc:claim run-a build (superseded)', createdAt: t(1) }]), null],
+      [[claim('run-x', 0, { authorAssociation: 'NONE' }), ...trusted([claim('run-a', 1)])], null],
+    ];
+    for (const [comments, boundary] of fixtures) {
+      const owner = liveClaimOwner(comments, boundary);
+      for (const id of ['run-a', 'run-b', 'run-x']) {
+        assert.equal(planClaimVerify(comments, id, boundary).won, owner === id, `${id} ${owner}`);
+      }
+    }
+  });
+});
+
+describe('isValidRunId / formatOwner (#62)', () => {
+  it('accepts a minted worker run-id and plain ids', () => {
+    for (const id of [`${mintRunId(new Date(0), 'ab12')}-build`, 'run-a', 'r.1_x', 'A']) {
+      assert.equal(isValidRunId(id), true, id);
+      assert.equal(formatOwner(id), id);
+    }
+  });
+
+  it('rejects option-looking, whitespace, markup, reserved, empty and over-long ids', () => {
+    const bad = [
+      '', '-x', '--reap', 'a b', 'a\nb', 'a\tb', 'run-a\nsdlc:emit run-a PARK', '@user', 'a`b',
+      'a(superseded)', 'unknown', 'x'.repeat(129), null, undefined, 7, '.hidden', '_x',
+    ];
+    for (const id of bad) {
+      assert.equal(isValidRunId(id), false, JSON.stringify(id));
+      assert.equal(formatOwner(id), 'unknown', JSON.stringify(id));
+    }
+    assert.equal(isValidRunId('x'.repeat(128)), true);
+  });
+});
+
+describe('runSdlc heal / gate — owner output (#62)', () => {
+  const OWNER = 'dispatch-20260709-1200-ab12-build';
+  const STALLED = `STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`;
+  const LANE_KEY = 'issue list --state open --json number,labels --limit 200';
+  const lockedLane = JSON.stringify([
+    { number: 7, labels: [{ name: 'stage:build' }, { name: WIP_LABEL }] },
+    { number: 8, labels: [{ name: 'stage:build' }] },
+  ]);
+  const ownClaim = JSON.stringify(trusted([
+    { body: `sdlc:claim ${OWNER} build`, createdAt: '2026-07-09T12:00:00Z' },
+  ]));
+
+  const laneGh = (comments) => fakeExec({
+    [LANE_KEY]: lockedLane, [timelineKey(7)]: '[]', [commentsKey(7)]: comments,
+  });
+
+  it('heal <lane> appends the live owner to each STALLED line; reads only wip issues', () => {
+    const gh = laneGh(ownClaim);
+    const logs = [];
+    runSdlc(['heal', 'build'], { gh, log: (m) => logs.push(m) });
+    assert.deepEqual(logs, [`heal: #7 (build) ${STALLED} owner ${OWNER}`]);
+    const touched8 = gh.calls.some((c) => c.includes('8') || c.join(' ').includes('issues/8/'));
+    assert.equal(touched8, false, 'no extra read for an unlocked issue');
+  });
+
+  it('heal <issue> and heal <lane> <issue> append the owner; OK reads no comments', () => {
+    const responses = {
+      'issue view 7 --json labels --jq .labels[].name': `stage:build\n${WIP_LABEL}\n`,
+      [timelineKey(7)]: '[]',
+      [commentsKey(7)]: ownClaim,
+    };
+    for (const [args, note] of [[['heal', '7'], ''], [['heal', 'build', '7'], ' (build)']]) {
+      const logs = [];
+      runSdlc(args, { gh: fakeExec(responses), log: (m) => logs.push(m) });
+      assert.deepEqual(logs, [`heal: #7${note} ${STALLED} owner ${OWNER}`]);
+    }
+    const gh = fakeExec({ 'issue view 7 --json labels --jq .labels[].name': 'stage:verify\n' });
+    const logs = [];
+    runSdlc(['heal', '7'], { gh, log: (m) => logs.push(m) });
+    assert.deepEqual(logs, ['heal: #7 OK — lock cleared; now stage:verify.']);
+    assert.equal(gh.calls.length, 1, 'an unlocked issue costs no owner read');
+  });
+
+  it('heal prints owner unknown for an untrusted claim carrying the run-id', () => {
+    const forged = JSON.stringify([{
+      body: `sdlc:claim ${OWNER} build`, createdAt: '2026-07-09T12:00:00Z',
+      authorAssociation: 'NONE',
+    }]);
+    const logs = [];
+    runSdlc(['heal', 'build'], { gh: laneGh(forged), log: (m) => logs.push(m) });
+    assert.deepEqual(logs, [`heal: #7 (build) ${STALLED} owner unknown`]);
+  });
+
+  it('heal prints owner unknown when the comments or the timeline cannot be read', () => {
+    const base = { [LANE_KEY]: lockedLane, [timelineKey(7)]: '[]', [commentsKey(7)]: ownClaim };
+    for (const gh of [
+      failingOn(base, commentsKey(7)),
+      failingOn(base, timelineKey(7)),
+      fakeExec({ ...base, [timelineKey(7)]: '{"message":"Not Found"}' }),
+    ]) {
+      const logs = [];
+      runSdlc(['heal', 'build'], { gh, log: (m) => logs.push(m) });
+      assert.deepEqual(logs, [`heal: #7 (build) ${STALLED} owner unknown`]);
+    }
+  });
+
+  const SNAP_KEY = 'issue list --state open --json number,labels,updatedAt --limit 200';
+  const gateFixture = (ageMs, comments, extra = {}) => {
+    const iso = new Date(Date.now() - ageMs).toISOString();
+    return {
+      [SNAP_KEY]: JSON.stringify([
+        { number: 7, labels: [{ name: 'stage:build' }, { name: WIP_LABEL }], updatedAt: iso },
+        { number: 8, labels: [{ name: 'stage:build' }], updatedAt: iso },
+      ]),
+      [timelineKey(7)]: JSON.stringify([
+        { event: 'labeled', label: { name: WIP_LABEL }, created_at: iso },
+      ]),
+      [commentsKey(7)]: JSON.stringify(comments(iso)),
+      ...extra,
+    };
+  };
+  const claimAt = (run) => (iso) => trusted([{ body: `sdlc:claim ${run} build`, createdAt: iso }]);
+
+  it('gate appends the owner to a LIVE line and reads nothing for unlocked issues', () => {
+    const gh = fakeExec(gateFixture(5 * 60000, claimAt(OWNER)));
+    const logs = [];
+    runSdlc(['gate'], { gh, log: (m) => logs.push(m) });
+    assert.deepEqual(logs, [
+      `gate: LIVE #7 (5m) — worker running; ineligible this cycle. owner ${OWNER}`,
+    ]);
+    const touched8 = gh.calls.some((c) => c.includes('8') || c.join(' ').includes('issues/8/'));
+    assert.equal(touched8, false);
+  });
+
+  it('gate appends the owner to a REAP line; owner unknown on a read failure', () => {
+    const fixture = gateFixture(3 * 3600000, claimAt('run-dead'));
+    let logs = [];
+    runSdlc(['gate'], { gh: fakeExec(fixture), log: (m) => logs.push(m) });
+    assert.equal(logs[0], 'gate: REAP #7 (stale 3h0m) owner run-dead');
+    for (const gh of [failingOn(fixture, commentsKey(7)), failingOn(fixture, timelineKey(7))]) {
+      logs = [];
+      runSdlc(['gate'], { gh, log: (m) => logs.push(m) });
+      assert.match(logs[0], /^gate: (REAP|LIVE) #7 .* owner unknown$/);
+    }
+  });
+
+  it('gate prints owner unknown when the only claim is untrusted or superseded', () => {
+    for (const comments of [
+      (iso) => [{
+        body: `sdlc:claim ${OWNER} build`, createdAt: iso, authorAssociation: 'NONE',
+      }],
+      (iso) => trusted([{ body: `sdlc:claim ${OWNER} build (superseded)`, createdAt: iso }]),
+    ]) {
+      const logs = [];
+      runSdlc(['gate'], { gh: fakeExec(gateFixture(60000, comments)), log: (m) => logs.push(m) });
+      assert.match(logs[0], /^gate: LIVE #7 \(1m\) .* owner unknown$/);
+    }
+  });
+
+  it('gate --reap names the owner in the reap comment, or unknown when unreadable', () => {
+    const body = (who) => `sdlc-dispatch: reaped stale sdlc:wip lock owned by ${who} `
+      + '(no activity ≥2h — worker presumed dead). Item re-enters its lane. Its worktree is '
+      + 'left in place for reuse.';
+    const fixture = gateFixture(3 * 3600000, claimAt('run-dead'));
+    let gh = fakeExec(fixture);
+    runSdlc(['gate', '--reap'], { gh, log: () => {} });
+    assert.deepEqual(writesOf62(gh.calls), [
+      ['issue', 'edit', '7', '--remove-label', WIP_LABEL],
+      ['issue', 'comment', '7', '--body', body('run-dead')],
+    ]);
+    // Fail-open reap is unchanged: an unreadable thread still reaps, owner unknown.
+    gh = failingOn(fixture, commentsKey(7));
+    runSdlc(['gate', '--reap'], { gh, log: () => {} });
+    assert.deepEqual(writesOf62(gh.calls), [
+      ['issue', 'edit', '7', '--remove-label', WIP_LABEL],
+      ['issue', 'comment', '7', '--body', body('unknown')],
+    ]);
+  });
+
+  it('gate --reap names the fresh claim\'s run-id on a reap-skipped line', () => {
+    // Stale label, fresh trusted claim by another run: skipped, and the line says whose.
+    const fixture = gateFixture(3 * 3600000, () => trusted([
+      { body: 'sdlc:claim run-new build', createdAt: new Date(Date.now() - 60000).toISOString() },
+    ]));
+    const gh = fakeExec(fixture);
+    const logs = [];
+    runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+    assert.ok(logs.includes(
+      '  reap skipped — fresh claim (1m); another run got here first. claim by run-new',
+    ), logs.join('\n'));
+    assert.deepEqual(writesOf62(gh.calls), []);
+  });
+});
+
+describe('runSdlc release (#62)', () => {
+  const OWNER = 'dispatch-20260709-1200-ab12-build';
+  const N = '70';
+  const LABELS = ['stage:build', WIP_LABEL];
+  const claimed = trusted([
+    { body: `sdlc:claim ${OWNER} build`, createdAt: '2026-07-09T12:00:00Z' },
+  ]);
+  const fixture = (over = {}) => ({
+    [issueTrustKey(N)]: issueTrust(70, { labels: LABELS }),
+    [timelineKey(N)]: JSON.stringify([
+      { event: 'labeled', label: { name: WIP_LABEL }, created_at: '2026-07-09T11:59:59Z' },
+    ]),
+    [commentsKey(N)]: JSON.stringify(claimed),
+    ...over,
+  });
+  const RELEASED_BODY = `sdlc-dispatch: released sdlc:wip lock owned by ${OWNER} (owner-scoped `
+    + 'release; that claim is settled). Item re-enters its lane unless parked. Its worktree is '
+    + 'left in place for reuse.';
+  const refuses = (gh, args, re) => {
+    let err = null;
+    try {
+      runSdlc(['release', ...args], { gh, log: () => {} });
+    } catch (e) {
+      err = e;
+    }
+    assert.ok(err instanceof SdlcError, String(err));
+    if (re) assert.match(err.message, re);
+    assert.deepEqual(writesOf62(gh.calls), [], 'a refusal writes nothing');
+    return err;
+  };
+
+  it('releases its own lock: reads first, then the comment, then the label removal', () => {
+    const gh = fakeExec(fixture());
+    const logs = [];
+    runSdlc(['release', N, OWNER], { gh, log: (m) => logs.push(m) });
+    const writes = writesOf62(gh.calls);
+    assert.deepEqual(writes, [
+      ['issue', 'comment', N, '--body', RELEASED_BODY],
+      ['issue', 'edit', N, '--remove-label', WIP_LABEL],
+    ]);
+    const firstWrite = gh.calls.indexOf(writes[0]);
+    const reads = gh.calls.slice(0, firstWrite).map((c) => c.join(' '));
+    assert.deepEqual(reads, [issueTrustKey(N), timelineKey(N), commentsKey(N)]);
+    assert.equal(gh.calls.length, 5);
+    assert.deepEqual(logs, [`released: removed ${WIP_LABEL} from #${N} (owner ${OWNER})`]);
+    assert.equal(RELEASED_BODY.includes('\n'), false);
+  });
+
+  it('accepts #70 as the issue form other commands accept', () => {
+    const gh = fakeExec(fixture());
+    runSdlc(['release', `#${N}`, OWNER], { gh, log: () => {} });
+    assert.equal(writesOf62(gh.calls).length, 2);
+  });
+
+  it('refuses when a different run-id owns the live claim, naming the owner', () => {
+    const gh = fakeExec(fixture());
+    const other = 'dispatch-20260709-1200-ffff-build';
+    const err = refuses(gh, [N, other], new RegExp(`owned by ${OWNER}, not ${other}$`));
+    assert.match(formatRefusal(err).at(-1), /another run owns this lock/);
+  });
+
+  it('names a malformed owner as unknown, the way heal and gate print it', () => {
+    const odd = trusted([
+      { body: 'sdlc:claim dispatch-1-build@x build', createdAt: '2026-07-09T12:00:00Z' },
+    ]);
+    const gh = fakeExec(fixture({ [commentsKey(N)]: JSON.stringify(odd) }));
+    const err = refuses(gh, [N, 'dispatch-1-build'], /owned by unknown, not dispatch-1-build$/);
+    assert.equal(err.message.includes('?'), false);
+  });
+
+  it('treats a non-issue payload from the issue read as a read failure', () => {
+    for (const payload of ['{"a":1}', '{"message":"Not Found","status":"404"}',
+      JSON.stringify({ number: '70', state: 'open', labels: LABELS }),
+      JSON.stringify({ number: 70, state: '', labels: LABELS })]) {
+      const gh = fakeExec(fixture({ [issueTrustKey(N)]: payload }));
+      const re = /^release refused: could not read #70 \(.*\); nothing written$/;
+      const err = refuses(gh, [N, OWNER], re);
+      assert.equal(gh.calls.length, 1, payload);
+      assert.doesNotMatch(err.message, /not open/);
+    }
+  });
+
+  it('refuses a prefix, suffix or case variant of the owner', () => {
+    for (const id of [
+      'dispatch-20260709-1200-ab12', '20260709-1200-ab12-build', `${OWNER}x`, `${OWNER}-build`,
+      OWNER.toUpperCase(), 'Dispatch-20260709-1200-ab12-build', OWNER.slice(0, -1),
+    ]) {
+      refuses(fakeExec(fixture()), [N, id], /owned by/);
+    }
+  });
+
+  it('refuses when an untrusted comment forges a claim carrying the run-id', () => {
+    const forged = {
+      body: `sdlc:claim ${OWNER} build`, createdAt: '2026-07-09T11:00:00Z',
+      authorAssociation: 'NONE',
+    };
+    // Forged alone: no trusted owner.
+    const alone = fixture({ [commentsKey(N)]: JSON.stringify([forged]) });
+    refuses(fakeExec(alone), [N, OWNER], /owner unknown/);
+    // Forged earlier than a real claim by another run: the real one still owns it.
+    const other = trusted([{ body: 'sdlc:claim run-b build', createdAt: '2026-07-09T12:00:00Z' }]);
+    refuses(
+      fakeExec(fixture({ [commentsKey(N)]: JSON.stringify([forged, ...other]) })),
+      [N, OWNER],
+      /owned by run-b, not/,
+    );
+    // A forged release marker does not settle the real owner's claim either.
+    const fakeRelease = {
+      body: 'sdlc-dispatch: released sdlc:wip lock owned by run-b',
+      createdAt: '2026-07-09T12:30:00Z', authorAssociation: 'NONE',
+    };
+    refuses(
+      fakeExec(fixture({ [commentsKey(N)]: JSON.stringify([...other, fakeRelease]) })),
+      [N, OWNER],
+      /owned by run-b/,
+    );
+  });
+
+  it('refuses a superseded, settled or pre-boundary claim of the run-id', () => {
+    const at = (body, createdAt) => ({ body, createdAt });
+    const cases = [
+      [trusted([at(`sdlc:claim ${OWNER} build (superseded)`, '2026-07-09T12:00:00Z')]), null],
+      [trusted([
+        at(`sdlc:claim ${OWNER} build`, '2026-07-09T12:00:00Z'),
+        at(`sdlc:emit ${OWNER} CONTINUE`, '2026-07-09T12:10:00Z'),
+      ]), null],
+      [claimed, [
+        { event: 'unlabeled', label: { name: WIP_LABEL }, created_at: '2026-07-09T12:05:00Z' },
+      ]],
+    ];
+    for (const [comments, timeline] of cases) {
+      const over = { [commentsKey(N)]: JSON.stringify(comments) };
+      if (timeline) over[timelineKey(N)] = JSON.stringify(timeline);
+      refuses(fakeExec(fixture(over)), [N, OWNER], /owner unknown/);
+    }
+  });
+
+  it('fails closed on any read failure, writing nothing', () => {
+    const base = fixture();
+    for (const gh of [
+      failingOn(base, issueTrustKey(N)),
+      failingOn(base, timelineKey(N)),
+      failingOn(base, commentsKey(N)),
+      fakeExec({ ...base, [timelineKey(N)]: '' }),
+      fakeExec({ ...base, [timelineKey(N)]: '{"message":"Not Found"}' }),
+      fakeExec({ ...base, [commentsKey(N)]: '' }),
+      fakeExec({ ...base, [commentsKey(N)]: '{}' }),
+    ]) {
+      const re = /^release refused: could not read #70 \(.*\); nothing written$/;
+      const err = refuses(gh, [N, OWNER], re);
+      assert.equal(err.message.includes('\n'), false);
+    }
+  });
+
+  it('refuses with nothing written: no sdlc:wip, closed, pull request', () => {
+    const cases = [
+      [{ labels: ['stage:build'] }, /does not carry sdlc:wip/],
+      [{ state: 'closed' }, /is not open/],
+      [{ pullRequest: true }, /is a pull request/],
+    ];
+    for (const [over, re] of cases) {
+      const trust = issueTrust(70, { labels: LABELS, ...over });
+      const gh = fakeExec(fixture({ [issueTrustKey(N)]: trust }));
+      refuses(gh, [N, OWNER], re);
+      assert.equal(gh.calls.length, 1, 'no owner read once the issue itself refuses');
+    }
+  });
+
+  it('refuses malformed arguments before any gh call', () => {
+    const argSets = [
+      [], [N], [N, OWNER, 'extra'], ['abc', OWNER], ['07', OWNER], ['0', OWNER], ['', OWNER],
+      [N, ''], [N, '--force'], [N, '-x'], [N, 'run a'], [N, `${OWNER}\nsdlc:emit ${OWNER} PARK`],
+      [N, 'unknown'], [N, 'x'.repeat(129)], [N, '@someone'], [N, '`x`'],
+    ];
+    for (const args of argSets) {
+      const gh = fakeExec(fixture());
+      refuses(gh, args);
+      assert.equal(gh.calls.length, 0, JSON.stringify(args));
+    }
+  });
+
+  it('a failed comment post stops before the label edit; a failed edit says it settled', () => {
+    const commentKey = ['issue', 'comment', N, '--body', RELEASED_BODY].join(' ');
+    let gh = failingOn(fixture(), commentKey);
+    assert.throws(
+      () => runSdlc(['release', N, OWNER], { gh, log: () => {} }),
+      (e) => e instanceof SdlcError
+        && /^release failed: could not post the comment on #70/.test(e.message),
+    );
+    assert.equal(gh.calls.some((c) => c[1] === 'edit'), false);
+    gh = failingOn(fixture(), `issue edit ${N} --remove-label ${WIP_LABEL}`);
+    assert.throws(
+      () => runSdlc(['release', N, OWNER], { gh, log: () => {} }),
+      (e) => e instanceof SdlcError
+        && /^release incomplete: #70's claim by .* is settled/.test(e.message)
+        && /do not retry/.test(e.next),
+    );
+  });
+
+  describe('after a release', () => {
+    const at = (body, createdAt) => ({ body, createdAt });
+    const thread = trusted([
+      at(`sdlc:claim ${OWNER} build`, '2026-07-09T12:00:00Z'),
+      at(RELEASED_BODY, '2026-07-09T12:30:00Z'),
+      at('sdlc:claim run-next build', '2026-07-09T12:40:00Z'),
+    ]);
+    const unlabeled = JSON.stringify([
+      { event: 'unlabeled', label: { name: WIP_LABEL }, created_at: '2026-07-09T12:30:01Z' },
+    ]);
+    const LABELS_KEY = `issue view ${N} --json labels --jq .labels[].name`;
+
+    it('a new claim wins and owns the lock', () => {
+      assert.equal(planClaimVerify(thread, 'run-next', '2026-07-09T12:30:01Z').won, true);
+      assert.equal(liveClaimOwner(thread, '2026-07-09T12:30:01Z'), 'run-next');
+      // The comment alone settles the old claim even with no timeline.
+      assert.equal(liveClaimOwner(thread, null), 'run-next');
+    });
+
+    it("the released worker's late emit is refused with nothing written", () => {
+      for (const timeline of [unlabeled, '']) {
+        const gh = fakeExec({
+          [commentsKey(N)]: JSON.stringify(thread),
+          [timelineKey(N)]: timeline,
+          [LABELS_KEY]: `stage:build\n${WIP_LABEL}\n`,
+        });
+        assert.throws(
+          () => runSdlc(['emit', N, OWNER, 'ADVANCE', '--to', 'verify'], { gh, log: () => {} }),
+          (e) => e instanceof SdlcError && /no live sdlc:claim for dispatch-/.test(e.message),
+        );
+        assert.deepEqual(writesOf62(gh.calls), []);
+      }
+      // With no newer claim the old run-id has no live claim at all.
+      const gh = fakeExec({
+        [commentsKey(N)]: JSON.stringify(thread.slice(0, 2)),
+        [timelineKey(N)]: unlabeled,
+      });
+      assert.throws(
+        () => runSdlc(['emit', N, OWNER, 'PARK'], { gh, log: () => {} }),
+        (e) => e instanceof SdlcError && /no live sdlc:claim/.test(e.message),
+      );
+      assert.deepEqual(writesOf62(gh.calls), []);
+    });
+
+    it('the new owner can emit', () => {
+      const gh = fakeExec({
+        [commentsKey(N)]: JSON.stringify(thread),
+        [timelineKey(N)]: unlabeled,
+        [LABELS_KEY]: `stage:build\n${WIP_LABEL}\n`,
+      });
+      runSdlc(['emit', N, 'run-next', 'CONTINUE'], { gh, log: () => {} });
+      const lastWrite = writesOf62(gh.calls).at(-1);
+      assert.deepEqual(lastWrite, ['issue', 'edit', N, '--remove-label', WIP_LABEL]);
+    });
+  });
+
+  it('is listed in the usage text', () => {
+    const logs = [];
+    runSdlc(['--help'], { log: (m) => logs.push(m) });
+    assert.match(logs.join('\n'), /sdlc release {2}<issue> <run-id>/);
   });
 });
 

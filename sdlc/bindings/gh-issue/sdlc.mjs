@@ -29,6 +29,9 @@
  * Commands (dispatcher-side; each a pure function of gh/git/fs state):
  *   sdlc gate     [--reap]            per-issue wip-lock ages from timeline events → LIVE/REAP/CLEAR;
  *                                     --reap re-verifies each stale lock against live data before writing
+ *                                     (LIVE/REAP lines end `owner <run-id>` or `owner unknown`)
+ *   sdlc release  <issue> <run-id>    drop sdlc:wip only if <run-id> owns the live trusted
+ *                                     claim, at any age; refuses on any doubt (#62)
  *   sdlc mint                         coin + print this cycle's run-id (`run-id: <id>` line)
  *   sdlc maint-lock    <run-id>       acquire the per-machine maintenance lock (.git/sdlc-maint.lock);
  *                                     exit 1 = held: skip Step 0a, never abort the cycle
@@ -40,6 +43,7 @@
  *                                     verify-before-write; refuses an untrusted unvouched
  *                                     issue or one on sdlc:hold or sdlc:shipped
  *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
+ *                                     (each STALLED line ends `owner <run-id>` or `owner unknown`)
  *   sdlc git-maint                    fetch, ff default branch, prune ancestry/squash-merged branches, PR state
  *   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json
  *                                     (drift-gated by a lockfile hash stamp; never inside a worktree, never npm ci)
@@ -417,31 +421,89 @@ export function planMaintLock(state, thresholdMs = MAINT_STALE_MS) {
  * forged `sdlc:claim` / `sdlc:emit` / outcome line is ignored, so it can
  * neither win a race nor settle a live claim (#17). A comment without an
  * `authorAssociation` is untrusted.
+ *
+ * A claim its loser edited to `(superseded)` (`markClaimSuperseded`) is not a
+ * live claim: that worker walked away, so it can never win, emit or be
+ * reported as the owner (#62).
  */
 export function planClaimVerify(comments, myRunId, boundaryIso = null) {
-  // `sdlc:emit …` is the protocol marker posted by `sdlc emit`; the bare
-  // ADVANCE/BOUNCE/PARK/CONTINUE prefixes are legacy hand-posted outcomes kept
-  // for issues whose history predates the emit command.
-  const OUTCOME = /^(sdlc:emit\s|ADVANCE|BOUNCE|PARK|CONTINUE|sdlc-dispatch: reaped)/;
+  const claims = liveClaims(comments, boundaryIso);
+  if (!claims.some((c) => c.runId === myRunId)) {
+    return { won: false, winner: null, reason: 'own claim not found' };
+  }
+  const winner = earliestClaim(claims);
+  return { won: winner.runId === myRunId, winner: winner.runId, reason: null };
+}
+
+/**
+ * The live lock's owner (#62): the run-id whose `emit` `planClaimVerify` would
+ * accept right now, or null when no trusted live claim exists. Same inputs and
+ * the same winner rule as `planClaimVerify`, without a caller's run-id. Pure.
+ */
+export function liveClaimOwner(comments, boundaryIso = null) {
+  return earliestClaim(liveClaims(comments, boundaryIso))?.runId ?? null;
+}
+
+/**
+ * Settle markers: a trusted comment starting with one ends every earlier claim.
+ * `sdlc:emit …` is the protocol marker posted by `sdlc emit`; the bare
+ * ADVANCE/BOUNCE/PARK/CONTINUE prefixes are legacy hand-posted outcomes kept for
+ * issues whose history predates the emit command; `sdlc-dispatch: reaped` and
+ * `sdlc-dispatch: released` are the dispatcher's reap and owner-scoped release.
+ */
+const CLAIM_SETTLE =
+  /^(sdlc:emit\s|ADVANCE|BOUNCE|PARK|CONTINUE|sdlc-dispatch: reaped|sdlc-dispatch: released)/;
+
+/**
+ * A claim's whole body after `markClaimSuperseded` edited it — exactly
+ * `sdlc:claim <run-id> <lane> (superseded)`, one line, nothing looser.
+ */
+const SUPERSEDED_CLAIM = /^sdlc:claim \S+ \S+ \(superseded\)$/;
+
+/**
+ * The live claims, chronological: trusted, after the last settle marker, after
+ * the boundary, not superseded. Shared by `planClaimVerify` and
+ * `liveClaimOwner` so "owner" and "may emit" can never disagree. Pure.
+ */
+function liveClaims(comments, boundaryIso) {
   let claims = [];
   for (const c of (comments ?? []).filter(isTrustedComment)) {
-    if (OUTCOME.test(c.body ?? '')) {
+    if (CLAIM_SETTLE.test(c.body ?? '')) {
       claims = []; // claims before an outcome are settled history
       continue;
     }
     const m = c.body?.match(/^sdlc:claim\s+(\S+)/);
     if (!m) continue;
+    if (SUPERSEDED_CLAIM.test(c.body)) continue; // a loser's, marked by markClaimSuperseded
     if (boundaryIso && c.createdAt <= boundaryIso) continue; // settled by unlabel event
     claims.push({ runId: m[1], createdAt: c.createdAt });
   }
-  if (!claims.some((c) => c.runId === myRunId)) {
-    return { won: false, winner: null, reason: 'own claim not found' };
-  }
-  const winner = claims.slice().sort((a, b) => {
+  return claims;
+}
+
+/** The race winner: earliest claim, ties to the lexicographically lower run-id. */
+function earliestClaim(claims) {
+  const sorted = claims.slice().sort((a, b) => {
     if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
     return a.runId < b.runId ? -1 : 1;
-  })[0];
-  return { won: winner.runId === myRunId, winner: winner.runId, reason: null };
+  });
+  return sorted[0] ?? null;
+}
+
+/**
+ * A run-id `release` accepts and a report prints as an owner (#62): a letter or
+ * digit, then letters, digits, `.`, `_` or `-`, at most 128 characters in all,
+ * and never `unknown`, the word printed when no owner can be named. The minted
+ * `dispatch-<yyyymmdd>-<hhmm>-<hex4>-<lane>` form fits. Pure.
+ */
+export function isValidRunId(runId) {
+  return typeof runId === 'string' && runId !== 'unknown'
+    && /^[A-Za-z0-9][\w.-]{0,127}$/.test(runId);
+}
+
+/** An owner as `gate`, `heal` and the reap comment print it: the run-id, or `unknown`. Pure. */
+export function formatOwner(owner) {
+  return isValidRunId(owner) ? owner : 'unknown';
 }
 
 /** Worker outcomes `sdlc emit` accepts (sdlc/README.md EMIT step). */
@@ -1871,6 +1933,41 @@ function fetchClaimBoundary(gh, issue) {
   }
 }
 
+/** An issue's `/timeline` events; throws unless they parse to a list. */
+function fetchTimeline(gh, issue) {
+  const events = JSON.parse(
+    gh(['api', `repos/{owner}/{repo}/issues/${issue}/timeline`, '--paginate']),
+  );
+  if (!Array.isArray(events)) throw new Error('timeline is not a list');
+  return events;
+}
+
+/**
+ * The live lock owner of an issue (`liveClaimOwner`, null = none) from its
+ * comments, read now, and its timeline `events`. Unlike `fetchClaimBoundary`
+ * nothing degrades: any read failure throws, so a caller fails closed (#62).
+ */
+function fetchLiveOwner(gh, issue, events) {
+  if (!Array.isArray(events)) throw new Error('timeline unavailable');
+  const comments = fetchLockComments(gh, issue);
+  if (!Array.isArray(comments)) throw new Error('comments are not a list');
+  return liveClaimOwner(comments, lastUnlabeledAt(events, WIP_LABEL));
+}
+
+/**
+ * A report line's owner note, `owner <run-id>` or `owner unknown` (no trusted
+ * live claim, or a read failed). `events` is the timeline the caller already
+ * read, null if that read failed, or omitted to read it here.
+ */
+function ownerNote(gh, issue, events) {
+  try {
+    const tl = events === undefined ? fetchTimeline(gh, issue) : events;
+    return `owner ${formatOwner(fetchLiveOwner(gh, issue, tl))}`;
+  } catch {
+    return 'owner unknown';
+  }
+}
+
 /**
  * README CLAIM step 3: on a lost race, only the loser's own claim comment may
  * be edited to note `superseded` — the winner's claim and the label stay
@@ -2376,44 +2473,65 @@ function cmdGate(args, { gh, log }) {
     // Accurate age from the sdlc:wip labeled event, not updatedAt (which any
     // later comment falsely refreshes).
     let addedAt = null;
+    let events = null; // the timeline, kept for the owner's claim boundary (#62)
     try {
-      const timeline = JSON.parse(
-        gh(['api', `repos/{owner}/{repo}/issues/${i.number}/timeline`, '--paginate']),
-      );
-      addedAt = lastLabeledAt(timeline, WIP_LABEL);
+      events = fetchTimeline(gh, i.number);
+      addedAt = lastLabeledAt(events, WIP_LABEL);
     } catch {
       addedAt = null; // fall back below
     }
     const stamp = addedAt ?? i.updatedAt;
     const ageMs = now - new Date(stamp).getTime();
-    return { number: i.number, ageMs, viaTimeline: addedAt !== null };
+    return { number: i.number, ageMs, viaTimeline: addedAt !== null, events };
   });
 
+  // Each line ends with the live claim's owner (#62); `owner unknown` when no
+  // trusted live claim is found or a read failed.
   const plan = planGate(wipItems);
   for (const it of plan.live) {
-    log(`gate: LIVE #${it.number} (${fmtAge(it.ageMs)}) — worker running; ineligible this cycle.`);
+    const owner = ownerNote(gh, it.number, it.events);
+    const age = fmtAge(it.ageMs);
+    log(`gate: LIVE #${it.number} (${age}) — worker running; ineligible this cycle. ${owner}`);
   }
   for (const it of plan.reap) {
-    log(`gate: REAP #${it.number} (stale ${fmtAge(it.ageMs)})`);
+    const owner = ownerNote(gh, it.number, it.events);
+    log(`gate: REAP #${it.number} (stale ${fmtAge(it.ageMs)}) ${owner}`);
     if (reap) {
       // Verify-before-write: the snapshot may be stale under concurrent
       // dispatchers — another run may have reaped this issue and a new worker
       // claimed it since. Re-fetch the newest claim and recompute the age
       // immediately before writing.
       let freshAgeMs = null;
+      let comments = null;
+      let freshBy = null; // the fresh claim's run-id, for the skip line
       try {
         // Trusted claims only (#17): a stranger's fake claim must not keep a
         // dead lock alive forever.
-        const claims = fetchLockComments(gh, it.number)
+        comments = fetchLockComments(gh, it.number);
+        const claims = comments
           .filter((c) => isTrustedComment(c) && /^sdlc:claim\s/.test(c.body ?? ''));
         const newest = claims[claims.length - 1];
-        if (newest) freshAgeMs = Date.now() - new Date(newest.createdAt).getTime();
+        if (newest) {
+          freshAgeMs = Date.now() - new Date(newest.createdAt).getTime();
+          freshBy = newest.body.match(/^sdlc:claim\s+(\S+)/)?.[1] ?? null; // never throws
+        }
       } catch {
         freshAgeMs = null;
       }
       if (freshAgeMs !== null && freshAgeMs < WIP_STALE_MS) {
-        log(`  reap skipped — fresh claim (${fmtAge(freshAgeMs)}); another run got here first.`);
+        log(`  reap skipped — fresh claim (${fmtAge(freshAgeMs)}); another run got here first. `
+          + `claim by ${formatOwner(freshBy)}`);
         continue;
+      }
+      // The comment names the owner from the same fresh read (#62); a failed
+      // comment or timeline read leaves it unknown and, as before, still reaps.
+      let reapOwner = null;
+      try {
+        if (Array.isArray(it.events) && Array.isArray(comments)) {
+          reapOwner = liveClaimOwner(comments, lastUnlabeledAt(it.events, WIP_LABEL));
+        }
+      } catch {
+        reapOwner = null;
       }
       gh(['issue', 'edit', String(it.number), '--remove-label', WIP_LABEL]);
       gh([
@@ -2421,13 +2539,128 @@ function cmdGate(args, { gh, log }) {
         'comment',
         String(it.number),
         '--body',
-        'sdlc-dispatch: reaped stale sdlc:wip lock (no activity ≥2h — worker presumed dead). Item re-enters its lane. Its worktree is left in place for reuse.',
+        `sdlc-dispatch: reaped stale sdlc:wip lock owned by ${formatOwner(reapOwner)} `
+          + '(no activity ≥2h — worker presumed dead). Item re-enters its lane. Its worktree is '
+          + 'left in place for reuse.',
       ]);
       log(`  reaped: removed ${WIP_LABEL} from #${it.number}`);
     }
   }
   if (plan.reap.length && !reap) log('gate: run with --reap to remove the stale lock(s) and comment.');
   if (plan.decision === 'clear') log('gate: CLEAR — no wip locks.');
+}
+
+const NEXT_RELEASE_LEAVE =
+  `leave the lock: never remove ${WIP_LABEL} by hand. Step 0 reaps it once it is 2 hours old; `
+  + 'park the issue if your step says to.';
+
+/**
+ * `sdlc release <issue> <run-id>` (#62): the dispatcher's owner-scoped release
+ * of a lock younger than the 2-hour reap — its own cycle's stalled or stopped
+ * worker. Removes `sdlc:wip` only when the issue is open, not a pull request,
+ * carries `sdlc:wip`, and the live claim's owner (`liveClaimOwner`, trusted
+ * comments only) is exactly `<run-id>`. Every read happens immediately before
+ * the writes and any failure refuses with nothing written (fail closed, unlike
+ * the reap). Touches no other label and does not park.
+ *
+ * Writes the `sdlc-dispatch: released` comment FIRST, then removes the label,
+ * as `emit` does: the comment is the settle marker, so from the moment it lands
+ * the released worker's late `emit` is refused, with or without the timeline,
+ * and a claimer that finds the issue unlocked after the label goes is never
+ * settled by a comment still to come. If the label removal then fails, the
+ * claim is already settled and the lock waits for the 2-hour reap.
+ *
+ * Residual window: a claim posted between the comment and the label removal is
+ * settled by that removal's unlabel boundary. An explicit `sdlc claim <issue>`
+ * can land there, and so can a `claim --next` on another machine working from
+ * a stale eligibility snapshot (taken while the issue was unlocked).
+ */
+function cmdRelease(args, { gh, log }) {
+  if (args.length !== 2) {
+    throw new SdlcError('release requires an issue and a run-id: sdlc release <issue> <run-id>');
+  }
+  const issue = requireIssue(args[0]);
+  if (!/^[1-9]\d*$/.test(issue)) {
+    throw new SdlcError(
+      `release: issue number must be a positive integer without leading zeros, got "${args[0]}"`,
+    );
+  }
+  const runId = args[1];
+  if (!isValidRunId(runId)) {
+    throw new SdlcError(
+      `release: invalid run-id "${runId}" (a letter or digit, then letters, digits, '.', '_' or `
+        + "'-', at most 128 characters; 'unknown' is reserved)",
+    );
+  }
+
+  let info;
+  let owner;
+  try {
+    info = fetchIssueTrust(gh, issue);
+    // An error object or other non-issue payload is a failed read, not a closed issue.
+    if (!Number.isInteger(info.number) || !info.state) throw new Error('not an issue payload');
+    owner = info.pullRequest || info.state !== 'OPEN' || !info.labels.includes(WIP_LABEL)
+      ? null
+      : fetchLiveOwner(gh, issue, fetchTimeline(gh, issue));
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`release refused: could not read #${issue} (${why}); nothing written`, {
+      next: `retry; if it persists, check \`gh\` auth. ${NEXT_RELEASE_LEAVE}`,
+    });
+  }
+  if (info.pullRequest) {
+    throw new SdlcError(`release refused: #${issue} is a pull request, not an issue`);
+  }
+  if (info.state !== 'OPEN') {
+    throw new SdlcError(`release refused: #${issue} is not open`, {
+      next: 'nothing to release: record it and move on.',
+    });
+  }
+  if (!info.labels.includes(WIP_LABEL)) {
+    throw new SdlcError(`release refused: #${issue} does not carry ${WIP_LABEL}`, {
+      next: 'nothing to release (the worker emitted, or a reap or release got there first): '
+        + 'record it and move on.',
+    });
+  }
+  if (owner === null) {
+    const why = 'has no live trusted sdlc:claim (owner unknown)';
+    throw new SdlcError(`release refused: #${issue} ${why}`, { next: NEXT_RELEASE_LEAVE });
+  }
+  if (owner !== runId) {
+    const who = formatOwner(owner); // `unknown` for a malformed owner, as heal/gate print it
+    throw new SdlcError(`release refused: #${issue} is owned by ${who}, not ${runId}`, {
+      next: 'another run owns this lock: leave its label and claim alone and record '
+        + '`claimed by <run-id>`.',
+    });
+  }
+
+  // `runId` passed `isValidRunId` and equals the owner, so it cannot carry a
+  // newline, a mention or markup into the comment.
+  try {
+    gh([
+      'issue', 'comment', issue, '--body',
+      `sdlc-dispatch: released sdlc:wip lock owned by ${runId} (owner-scoped release; that claim `
+        + 'is settled). Item re-enters its lane unless parked. Its worktree is left in place for '
+        + 'reuse.',
+    ]);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`release failed: could not post the comment on #${issue} (${why})`, {
+      next:`${WIP_LABEL} was left in place. Retry once; if the comment did post, the retry `
+        + `refuses with owner unknown. ${NEXT_RELEASE_LEAVE}`,
+    });
+  }
+  try {
+    gh(['issue', 'edit', issue, '--remove-label', WIP_LABEL]);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(
+      `release incomplete: #${issue}'s claim by ${runId} is settled but removing ${WIP_LABEL} `
+        + `failed (${why})`,
+      { next: `do not retry: the claim is settled, so a retry refuses. ${NEXT_RELEASE_LEAVE}` },
+    );
+  }
+  log(`released: removed ${WIP_LABEL} from #${issue} (owner ${runId})`);
 }
 
 function cmdMint(args, { log }) {
@@ -2555,6 +2788,9 @@ function cmdLanes(args, { gh, log }) {
   }
 }
 
+/** A `heal` STALLED line's verdict; the live claim's owner follows it (#62). */
+const HEAL_STALLED = `STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`;
+
 function cmdHeal(args, { gh, log }) {
   // Three forms:
   //   heal <lane> <issue>  explicit issue, lane advisory (self-heal after a known worker)
@@ -2578,7 +2814,8 @@ function cmdHeal(args, { gh, log }) {
     const { stillLocked } = planHeal(labels);
     const laneNote = lane ? ` (${lane})` : '';
     if (stillLocked) {
-      log(`heal: #${issue}${laneNote} STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`);
+      // Owner read only for a locked issue (#62); `owner unknown` on any failure.
+      log(`heal: #${issue}${laneNote} ${HEAL_STALLED} ${ownerNote(gh, issue)}`);
     } else {
       log(`heal: #${issue}${laneNote} OK — lock cleared; ${stagesOf(labels)[0] ? `now stage:${stagesOf(labels)[0]}` : 'no stage label'}.`);
     }
@@ -2598,7 +2835,7 @@ function cmdHeal(args, { gh, log }) {
     return;
   }
   for (const number of stalled) {
-    log(`heal: #${number} (${lane}) STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`);
+    log(`heal: #${number} (${lane}) ${HEAL_STALLED} ${ownerNote(gh, number)}`);
   }
 }
 
@@ -3519,12 +3756,15 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
 
   Dispatcher-side:
   sdlc gate     [--reap]            per-issue wip-lock ages (timeline-based) → LIVE/REAP/CLEAR; --reap re-verifies before writing
+                                    each LIVE/REAP line ends "owner <run-id>" or "owner unknown"
+  sdlc release  <issue> <run-id>    drop ${WIP_LABEL} only if <run-id> owns the live claim (any age)
   sdlc mint                         coin + print this cycle's run-id
   sdlc maint-lock    <run-id>       acquire the per-machine maintenance lock (exit 1 = held: skip Step 0a, never abort)
   sdlc maint-release <run-id>       release the maintenance lock (idempotent)
   sdlc lanes    [--issue <N>]       per-lane depth + eligibility + stage-label integrity; --issue filters eligibility to <N> + prints a focus verdict
   sdlc stage-repair <issue>         Step 0b: add stage:intake; refuses untrusted, held, shipped
   sdlc heal     [<lane>] [<issue>]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
+                                    each STALLED line ends "owner <run-id>" or "owner unknown"
   sdlc git-maint                    fetch, ff ${DEFAULT_BRANCH}, prune merged branches, PR state
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)
   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed
@@ -3549,6 +3789,7 @@ const COMMANDS = {
   comment: cmdComment,
   'dup-check': cmdDupCheck,
   gate: cmdGate,
+  release: cmdRelease,
   mint: cmdMint,
   'maint-lock': cmdMaintLock,
   'maint-release': cmdMaintRelease,

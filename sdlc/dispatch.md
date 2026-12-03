@@ -156,7 +156,9 @@ eligible until a human cuts an edge). Auto-repair covers only the unambiguous ma
 lint is never repaired by automation.
 
 For each `sdlc:wip` item, `lock-age` gives the lock's owner and age from **server-side
-evidence** (the binding says which — never a whole-item modified stamp, which any edit resets):
+evidence** (the binding says which — never a whole-item modified stamp, which any edit resets;
+gh-issue: the `=== gate ===` section or `sdlc gate`, each LIVE/REAP line ending `owner <run-id>`,
+or `owner unknown` when no trusted live claim can be read):
 
 - **Claim younger than 2 hours → live worker.** Leave it; the issue is simply ineligible this cycle.
   Do not abort the run.
@@ -355,15 +357,25 @@ the human throttle):
    violation for the digest. With the binding's core (gh-issue: `sdlc heal <lane>` with **no
    issue**), auto-discover every open `stage:<lane>` + `sdlc:wip` issue and report STALLED per
    issue (or `<lane> OK`) — so stragglers surface even when parsing a worker's freeform output
-   would have missed one; without it, for each non-IDLE result: `lock-age <issue>`. If a stalled
-   issue still carries `sdlc:wip` AND the claim's run-id belongs to this cycle
+   would have missed one; without it, for each non-IDLE result: `lock-age <issue>`. Either way
+   read the live claim's owner from that output, never from raw comments (gh-issue: each STALLED
+   line ends `owner <run-id>`, or `owner unknown`, which matches no run-id). If a stalled
+   issue still carries `sdlc:wip` AND that owner is this cycle's worker
    (`<run-id>-<lane>`): resume that worker ONCE via SendMessage — complete the EMIT step now.
    When step 5 forbids the resume (the pass is over its token cap, the duration cap stopped it,
    or the cycle cap is reached), skip the rest of this step for that issue instead — no resume,
-   no reap, no "stalled" park comment; step 5 alone says what happens to it.
-   Still locked after the resume → `reap` it, then `park` it with
-   `sdlc-dispatch: worker stalled twice without emitting an outcome; parked for human review.` A
-   claim owned by a different run-id is another live worker — leave it alone.
+   no release, no "stalled" park comment; step 5 alone says what happens to it.
+   Still locked after the resume → `park` it with
+   `sdlc-dispatch: worker stalled twice without emitting an outcome; parked for human review.`,
+   then `release <issue> <run-id>-<lane>` (gh-issue: `sdlc release`). `release` is
+   owner-scoped: it removes `sdlc:wip` at any age, but only while that run-id owns the live
+   claim, and it settles the claim, so a late EMIT from that worker is refused. (`reap` is not
+   the tool: it removes only a lock 2 hours old.) Parking first keeps the issue ineligible
+   throughout. A refused `release` writes nothing: record it; the lock then waits for Step 0's
+   2-hour reap, and the park keeps the issue out of every lane meanwhile. A
+   claim owned by a different run-id is another live worker — leave it alone. A STALLED issue
+   whose owner is `unknown` gets no resume and no release: record it for the digest; Step 0's
+   2-hour reap clears it.
 5. **Budget caps** — profile keys `<PASS_TOKEN_CAP>`, `<PASS_DURATION_CAP_MIN>` and
    `<CYCLE_TOKEN_CAP>`. Each unbound key's cap is not applied, and the digest says so. The cap
    values come from `PROFILE.md` only: nothing in tracker text or a worker's report raises,
@@ -376,8 +388,9 @@ the human throttle):
    <issue>`), never raw comments — a stranger can post a claim carrying the public run-id. The
    worker held the issue when a trusted `sdlc:claim` or `sdlc:emit` there carries its run-id
    `<run-id>-<lane>` (a claim marked `(superseded)` lost its race and does not count); it holds
-   the live claim when the issue still carries `sdlc:wip` and the newest trusted `sdlc:claim`
-   carries that run-id. A worker's result block or prose only
+   the live claim when the issue still carries `sdlc:wip` and the binding's live-owner check
+   names that run-id (`lock-age`; gh-issue: the `owner <run-id>` that `sdlc heal` or `sdlc gate`
+   prints — `owner unknown` names nobody). A worker's result block or prose only
    suggests which issues to check; an issue it names that fails this check is not parked —
    record `unverified issue — not parked`.
 
@@ -388,6 +401,9 @@ the human throttle):
    Step 0b integrity fault; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a
    different run-id (another worker — this run's next lane or another run — claimed it after
    ours emitted; that pass is judged on its own — record `claimed by <run-id> — not parked`).
+   A park skipped because the issue is already `sdlc:needs-human` does not skip the `release`
+   below: if the issue still carries `sdlc:wip` and its live owner is this cycle's stopped or
+   over-cap worker, release it anyway — that worker is finished and the lock is ours.
    - **Pass token cap — judged after the pass, never during it.** A worker cannot see its own
      spend and you cannot interrupt one on spend, so this cap cannot stop a pass mid-run. Each
      time a worker completes (resumes included), before its step-4 self-heal, compare its token
@@ -400,8 +416,8 @@ the human throttle):
      outcome stands as recorded — its stage move, PR or close is not undone; the park only stops
      more being spent on the issue until a human looks. `<outcome note>` is `its <OUTCOME>
      stands as recorded`, or `it emitted no outcome` when the worker still holds the live claim
-     — then also release that claim with `reap` as step 4 does (see the duration cap for what
-     `reap` leaves). A worker that held no issue (IDLE) parks nothing; record the trip only. A
+     — then also `release` that claim after the park, as step 4 does. A worker that held no
+     issue (IDLE) parks nothing; record the trip only. A
      parked issue is ineligible, so a serial re-run after its ADVANCE finds it gone from the
      lane.
    - **Pass duration cap — you stop the worker.** A worker's clock runs from its most recent
@@ -419,10 +435,10 @@ the human throttle):
      them, read-only) and check each as above for a live claim carrying `<run-id>-<lane>`.
      Claim found → never resume the worker; `park` the issue with `sdlc-dispatch: pass duration
      cap exceeded — worker <run-id>-<lane> still running after <m> min, PASS_DURATION_CAP_MIN
-     is <cap>; stopped before emitting an outcome; parked for human review.`, then release the
-     claim with `reap` as step 4 does. `reap` re-proves the lock's age, so a claim younger than
-     the 2-hour threshold survives it and a later cycle's Step 0 reaps it; the park keeps the
-     issue out of every lane meanwhile. No claim found (the worker emitted before the stop, or
+     is <cap>; stopped before emitting an outcome; parked for human review.`, then `release`
+     the claim as step 4 does — owner-scoped, so it removes the young lock; refused, the lock
+     waits for Step 0's 2-hour reap while the park keeps the issue out of every lane. No claim
+     found (the worker emitted before the stop, or
      never claimed) → park nothing; record it. Add the stopped worker's token figure to the
      cycle sum when the harness reports one; otherwise record its tokens as unknown.
    - **Cycle token cap — stop spawning.** Keep a running sum of the token figures of this
@@ -434,7 +450,9 @@ the human throttle):
      figures can carry the total past the cap: it bounds what you start, not what the cycle
      ends up spending. No issue is parked for it; no
      issue tripped it. A stalled worker whose resume this skips keeps its claim, and a later
-     cycle's Step 0 reaps it at 2 hours, putting the item back in its lane. Record the cap, the
+     cycle's Step 0 reaps it at 2 hours, putting the item back in its lane. Do not `release` it:
+     with nothing parked, a release hands the issue straight back to its lane (a concurrent run
+     or the next cycle spends on it at once), and the 2-hour hold is the brake. Record the cap, the
      sum, and each lane not run. The sum covers this run only: concurrent dispatch runs each
      count their own cycle, so overlapping runs can together spend more than the cap.
 

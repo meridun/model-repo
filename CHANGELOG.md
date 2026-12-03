@@ -39,6 +39,12 @@ convention are in
   stage-adding transitions drop the leftover label. A stale label is cleared by a human: if a
   shipped PR is closed unmerged or needs rework, or a closed issue is reopened, remove
   `sdlc:shipped` (the next cycle enrols the issue at intake) or add a stage label by hand.
+- Self-heal can name and free a lock's owner (#62). `sdlc heal` and `sdlc gate` now print the
+  live claim's owner, read from trusted comments by the same rule `emit` uses, or `owner
+  unknown`. A new owner-scoped `release` op lets the dispatcher free its own stalled or capped
+  worker's young lock, which the 2-hour reap could not; it refuses unless that run-id owns the
+  live claim, and the worker's late `emit` is then refused. A claim marked `(superseded)` no
+  longer counts as live.
 
 ### Porting notes
 
@@ -53,6 +59,10 @@ convention are in
   dispatch Step 0b enrols only trusted or vouched zero-stage issues and skips held ones.
   `dispatch.md` gains per-lane step 5, *Budget caps*, a cap block in the digest, and a skipped
   resume when a cap forbids it; `focus.md` stops on a tripped cap (#18). Workers are unchanged.
+  Self-heal (#62): `dispatch.md` step 4 reads the owner from the `heal`/`lock-age` output and,
+  still locked after the one resume, parks and then `release`s the lock instead of `reap`ing
+  it; the pass token and duration caps release the same way; the cycle cap parks and releases
+  nothing. The bindings contract gains the dispatcher op `release <issue> <run-id>`.
   Shipped marker (#61): ship's terminal ADVANCE also adds `sdlc:shipped`; Step 0b skips a
   stage-less issue that carries it; the core README and the bindings contract name the marker
   for collapsed-tail bindings.
@@ -84,6 +94,17 @@ convention are in
   non-terminal `emit` ADVANCE or BOUNCE drop it; `stage-repair` refuses an issue carrying it
   (`stage-repair refused: #<n> carries sdlc:shipped (awaiting merge)`); the `enrol` line gains a
   `shipped N` count; `computeLanes`'s `enrolSkipped` gains `shipped`; new export `SHIPPED_LABEL`.
+  Self-heal (#62): new `sdlc release <issue> <run-id>` posts `sdlc-dispatch: released sdlc:wip
+  lock owned by <run-id> (…)` and then removes `sdlc:wip`, only when the issue is open and
+  carries `sdlc:wip` and `<run-id>` owns the live trusted claim; otherwise, or on any read
+  failure, it refuses with nothing written. `sdlc-dispatch: released` is a new settle marker.
+  `heal` STALLED lines and `gate` LIVE/REAP lines end with `owner <run-id>` or `owner unknown`
+  (read only for `sdlc:wip` issues), and the reap comment now reads `sdlc-dispatch: reaped stale
+  sdlc:wip lock owned by <run-id or unknown> (…)`; a `reap skipped — fresh claim …` line ends
+  `claim by <run-id>`. A claim whose whole body is exactly
+  `sdlc:claim <run-id> <lane> (superseded)` (what a lost race writes) is no longer live, so it
+  can neither win a race nor `emit`. New exports `liveClaimOwner`, `isValidRunId`
+  and `formatOwner`.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -107,7 +128,11 @@ convention are in
   merge, or the next cycle enrols them at intake as before. A closed issue keeps
   `sdlc:shipped`; if it is reopened (a revert), it is not enrolled until a human removes the
   label. A non-gh-issue binding with a collapsed tail adds the marker to its substrate and its
-  terminal emit.
+  terminal emit. Self-heal (#62): not breaking for the CLI, but the new step 4 and pass caps
+  call `release`, so port the gh-issue CLI and the prompts (`dispatch.md`, `README.md`)
+  together. A fork on another binding that ports the new `dispatch.md` must implement the
+  `release` op (`sdlc/bindings/README.md`) in its binding first. A fork that parses `heal` or
+  `gate` lines exactly must allow the new `owner …` suffix.
 
 ## v0.1.0
 

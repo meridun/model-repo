@@ -88,7 +88,10 @@ merge-and-close. Multi-repo forks make the tail explicit; both forms conform.
    and is left alone; an unprovable age is left alone too. Reaped issues **keep their worktrees** —
    the next worker reuses them (build's CONTINUE resumption depends on it). For a stall it detects
    in its *own* cycle, the dispatcher self-heals by resuming the worker **once**, then parking the
-   item `sdlc:needs-human` — never an unbounded retry loop. A tripped budget cap skips that
+   item `sdlc:needs-human` and releasing its lock — never an unbounded retry loop. The release is
+   owner-scoped, not a reap: it works on a young lock but only while that worker's run-id still
+   owns the live claim (trusted comments only; gh-issue: `sdlc release <issue> <run-id>`), and it
+   settles the claim so the worker's late `emit` is refused. A tripped budget cap skips that
    resume (the dispatcher's budget caps, below). Human-set labels (`sdlc:needs-human`,
    `sdlc:hold`) are never touched by any automation.
 

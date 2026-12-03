@@ -149,6 +149,7 @@ same operation names. `<SDLC_CLI>` = `pwsh ./sdlc.ps1` in that fork.
 | `close` | Feature State → Done (only at `complete`) or Removed (intake CLOSE) |
 | `pr-open` | `az repos pr create` in the child's repo, linked to the PBI |
 | `reap` | §4 — Task claim line cleared + `sdlc:wip` removed, note in the Task |
+| `release` | §4 at any age, only when the Task's claim line names `<run-id>`: the CAS PATCH (leading `/rev` test) clears the claim line, then `sdlc:wip` is removed, note in the Task; another owner, no claim line or a failed read → write nothing |
 | `advance` | stage tag swap via the core |
 | `stage-repair` | add `stage:intake` tag via the core |
 | `park` | `sdlc:needs-human` tag on the Feature + `HUMAN ACTION REQUIRED` comment |
