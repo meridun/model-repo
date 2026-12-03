@@ -713,19 +713,73 @@ export function stripCodeSpans(text) {
 }
 
 /**
+ * Normalise heading text for comparison (#77): every run of spaces or tabs
+ * becomes one space, both ends are trimmed, and the result is lower-cased.
+ * Pure.
+ */
+export function normaliseHeadingText(text) {
+  return String(text ?? '').replace(/[ \t]+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * The heading text of an ATX level-2 heading (#77), or `null` when the line is
+ * not one. Pure. Expects a line with trailing whitespace already trimmed. The
+ * line must start with ≤3 spaces of indent, `##`, then at least one space or
+ * tab (`##` alone, `##x` and `###` are not level-2 headings). An optional
+ * closing sequence — a run of `#` that is the whole text or is preceded by a
+ * space or tab — is dropped. Uses string scans, not a backtracking regex, so a
+ * long line stays linear time (#78).
+ */
+export function atxLevel2Text(line) {
+  const s = String(line ?? '');
+  let i = 0;
+  while (i < 3 && s[i] === ' ') i++;
+  if (s[i] !== '#' || s[i + 1] !== '#' || (s[i + 2] !== ' ' && s[i + 2] !== '\t')) return null;
+  let text = s.slice(i + 3);
+  let end = text.length;
+  while (end > 0 && text[end - 1] === '#') end--;
+  if (end === 0) return '';
+  if (end < text.length && (text[end - 1] === ' ' || text[end - 1] === '\t')) {
+    text = text.slice(0, end).trimEnd();
+  }
+  return text;
+}
+
+/**
+ * The underline character of a setext heading underline (#77): `'-'` for a
+ * line of `-` only, `'='` for a line of `=` only (≤3 spaces of indent, no
+ * internal spaces), else `null`. Pure. Expects trailing whitespace trimmed.
+ */
+export function setextUnderline(line) {
+  const m = /^ {0,3}(-+|=+)$/.exec(String(line ?? ''));
+  return m ? m[1][0] : null;
+}
+
+/**
  * Find open clarification markers in the named `## <name>` sections of an
  * issue body — the #29 gate that `emit` enforces for intake and design
  * ADVANCEs (#46). Pure.
  *
  * Fenced blocks are stripped over the whole body first (so a heading inside a
- * fence is not a heading); then each named section — from a line exactly
- * `## <name>` (≤3 spaces indent, trailing whitespace ignored) to the next `#`
- * or `##` heading — has its inline code spans stripped per paragraph, and the
- * literal `CLARIFICATION_PREFIX` is counted in what remains. A repeated heading
- * is scanned each time and summed. Text above the first heading (the author
- * text) and unnamed sections are never scanned. Indented code blocks and
- * backslash escapes are not modelled: both read as prose, erring toward a
- * refusal (owner's spec comment on #46).
+ * fence is not a heading); then each named section — from its heading to the
+ * next ATX `#` or `##` heading — has its inline code spans stripped per
+ * paragraph, and the literal `CLARIFICATION_PREFIX` is counted in what remains.
+ * A repeated heading is scanned each time and summed. Text above the first
+ * heading (the author text) and unnamed sections are never scanned. Indented
+ * code blocks and backslash escapes are not modelled: both read as prose,
+ * erring toward a refusal (owner's spec comment on #46).
+ *
+ * Heading match (#77): heading text is compared after `normaliseHeadingText`
+ * (case-insensitive, runs of spaces/tabs collapsed, ends trimmed). An ATX
+ * level-2 heading (`atxLevel2Text`: ≤3 spaces indent, `##`, a space or tab,
+ * an optional closing `#` run) opens a named section. A setext `---` underline
+ * opens one when the single line above it is non-blank and normalises to a
+ * named section; the text is that one line, so the last line of a longer
+ * paragraph can open a section. Setext headings only open sections, never end
+ * them: a setext heading for any other name, any `===` underline and a `---`
+ * thematic break leave the current section running. So a marker under an
+ * unrelated setext heading after a named section is counted — a false refusal,
+ * never a bypass (owner's decision on #77).
  *
  * Returns `[{section, count}]` for sections with count > 0, in `sectionNames`
  * order; `[]` for an empty or missing body.
@@ -735,17 +789,30 @@ export function findOpenMarkers(body, sectionNames) {
   const lines = stripFencedBlocks(String(body).replace(/\r\n?/g, '\n')).split('\n');
   const names = [...(sectionNames ?? [])];
   const texts = new Map(names.map((n) => [n, []]));
+  const byKey = new Map(names.map((n) => [normaliseHeadingText(n), n]));
   let current = null;
+  let prev = '';
   for (const line of lines) {
     const trimmed = line.trimEnd();
-    const heading = /^ {0,3}## (.*)$/.exec(trimmed);
-    if (heading && texts.has(heading[1])) {
-      current = heading[1];
+    const lastLine = prev;
+    prev = trimmed;
+    const atx = atxLevel2Text(trimmed);
+    if (atx !== null && byKey.has(normaliseHeadingText(atx))) {
+      current = byKey.get(normaliseHeadingText(atx));
       texts.get(current).push([]);
       continue;
     }
     if (/^ {0,3}#{1,2}(\s|$)/.test(line)) {
       current = null;
+      continue;
+    }
+    if (
+      setextUnderline(trimmed) === '-' &&
+      lastLine.trim() !== '' &&
+      byKey.has(normaliseHeadingText(lastLine))
+    ) {
+      current = byKey.get(normaliseHeadingText(lastLine));
+      texts.get(current).push([]);
       continue;
     }
     if (current) texts.get(current).at(-1).push(line);

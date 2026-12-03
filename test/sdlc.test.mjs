@@ -33,6 +33,9 @@ import {
   MARKER_GATED_SECTIONS,
   stripFencedBlocks,
   stripCodeSpans,
+  normaliseHeadingText,
+  atxLevel2Text,
+  setextUnderline,
   findOpenMarkers,
   summarizeBounces,
   runSdlc,
@@ -517,7 +520,7 @@ describe('findOpenMarkers / code stripping (#46)', () => {
     assert.deepEqual(findOpenMarkers(`## Requirements\nok\n# Top\n${M}\n`, INTAKE), []);
   });
 
-  it('a heading must match exactly (trailing whitespace trimmed, up to 3 spaces indent)', () => {
+  it('a heading matches after normalisation (trailing whitespace trimmed, up to 3 spaces indent)', () => {
     assert.deepEqual(findOpenMarkers(`   ## Requirements   \n${M}\n`, INTAKE), [
       { section: 'Requirements', count: 1 },
     ]);
@@ -574,6 +577,105 @@ describe('findOpenMarkers / code stripping (#46)', () => {
     assert.ok(fixture.includes(CLARIFICATION_PREFIX), 'fixture must quote the prefix');
     assert.deepEqual(findOpenMarkers(fixture, INTAKE), []);
     assert.deepEqual(findOpenMarkers(fixture, DESIGN), []);
+  });
+
+  describe('non-canonical heading spellings (#77)', () => {
+    const REQ = [{ section: 'Requirements', count: 1 }];
+    const AC = [{ section: 'Acceptance criteria', count: 1 }];
+
+    it('ATX variants open the canonical section', () => {
+      assert.deepEqual(findOpenMarkers(`## Requirements ##\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`## Requirements ###\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`##  Requirements\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`##\tRequirements\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`## requirements\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`## Acceptance Criteria\n${M}\n`, INTAKE), AC);
+      assert.deepEqual(findOpenMarkers(`## Acceptance   criteria\n${M}\n`, INTAKE), AC);
+      assert.deepEqual(findOpenMarkers(`## IMPLEMENTATION PLAN\n${M}\n`, DESIGN), [
+        { section: 'Implementation plan', count: 1 },
+      ]);
+    });
+
+    it('setext --- headings open the canonical section', () => {
+      assert.deepEqual(findOpenMarkers(`Author.\n\nRequirements\n---\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`Author.\n\n   Requirements\n   ---\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`Author.\n\nRequirements\n-\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(
+        findOpenMarkers(`Author.\n\nRequirements\n${'-'.repeat(20)}\n${M}\n`, INTAKE),
+        REQ,
+      );
+      assert.deepEqual(findOpenMarkers(`Author.\n\nacceptance criteria\n---\n${M}\n`, INTAKE), AC);
+    });
+
+    it('similarly named but different headings are not counted', () => {
+      assert.deepEqual(findOpenMarkers(`## Requirements notes\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`## Requirements and more\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`### Requirements\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`## Requirements#\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`    ## Requirements\n${M}\n`, INTAKE), []);
+      // A level-1 setext heading opens nothing.
+      assert.deepEqual(findOpenMarkers(`Author.\n\nRequirements\n===\n${M}\n`, INTAKE), []);
+    });
+
+    it('other setext headings, === underlines and thematic breaks do not end a section', () => {
+      assert.deepEqual(findOpenMarkers(`## Requirements\nOther\n---\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`## Requirements\nOther\n===\n${M}\n`, INTAKE), REQ);
+      assert.deepEqual(findOpenMarkers(`## Requirements\n\n---\n${M}\n`, INTAKE), REQ);
+      const wrapped = '- [ ] first criterion that wraps\nonto a second line\n---\n';
+      assert.deepEqual(findOpenMarkers(`## Requirements\n${wrapped}${M}\n`, INTAKE), REQ);
+    });
+
+    it('an ATX # or ## heading still ends a section', () => {
+      assert.deepEqual(findOpenMarkers(`## Requirements\nok\n## Other\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`Requirements\n---\nok\n## Other\n${M}\n`, INTAKE), []);
+    });
+
+    it('a heading in a fence or a code span is not a heading', () => {
+      assert.deepEqual(findOpenMarkers(`Author.\n\`\`\`\nRequirements\n---\n\`\`\`\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`Author.\n\`\`\`\n## requirements ##\n\`\`\`\n${M}\n`, INTAKE), []);
+      assert.deepEqual(findOpenMarkers(`## requirements\nQuote \`${M}\` here.\n`, INTAKE), []);
+      // `---` right after a fence closer has a blank line above it and opens nothing.
+      assert.deepEqual(findOpenMarkers(`Author.\n\`\`\`\nRequirements\n\`\`\`\n---\n${M}\n`, INTAKE), []);
+    });
+
+    it('atxLevel2Text, setextUnderline and normaliseHeadingText', () => {
+      for (const line of ['#', '###', '##', '##x', '### Requirements', '    ## x', '# x']) {
+        assert.equal(atxLevel2Text(line), null, line);
+      }
+      assert.equal(atxLevel2Text('## ##'), '');
+      assert.equal(atxLevel2Text('## Requirements ##'), 'Requirements');
+      assert.equal(atxLevel2Text('## Requirements\t###'), 'Requirements');
+      assert.equal(atxLevel2Text('##\tRequirements'), 'Requirements');
+      assert.equal(atxLevel2Text('   ## Requirements'), 'Requirements');
+      assert.equal(atxLevel2Text('## Requirements#'), 'Requirements#');
+      assert.equal(atxLevel2Text('## C# notes'), 'C# notes');
+      assert.equal(setextUnderline('---'), '-');
+      assert.equal(setextUnderline('   ==='), '=');
+      assert.equal(setextUnderline('-'), '-');
+      assert.equal(setextUnderline('- - -'), null);
+      assert.equal(setextUnderline('    ---'), null);
+      assert.equal(setextUnderline('-=-'), null);
+      assert.equal(setextUnderline(''), null);
+      assert.equal(normaliseHeadingText(' Acceptance\t Criteria '), 'acceptance criteria');
+    });
+
+    it('heading normalisation is linear time (#78)', () => {
+      const run = ' '.repeat(60000);
+      const timed = (b) => {
+        const t0 = performance.now();
+        const out = findOpenMarkers(b, INTAKE);
+        return { out, ms: performance.now() - t0 };
+      };
+      const a = timed(`## Requirements${run}x\n${M}\n`);
+      assert.deepEqual(a.out, []);
+      assert.ok(a.ms < 500, `long heading took ${a.ms.toFixed(0)} ms`);
+      const b = timed(`## ${run}#x\n${M}\n`);
+      assert.deepEqual(b.out, []);
+      assert.ok(b.ms < 500, `long closing-run heading took ${b.ms.toFixed(0)} ms`);
+      const c = timed(`## Requirements${run}##\n${M}\n`);
+      assert.deepEqual(c.out, REQ);
+      assert.ok(c.ms < 500, `long heading before a closer took ${c.ms.toFixed(0)} ms`);
+    });
   });
 });
 
@@ -930,6 +1032,24 @@ describe('runSdlc emit', () => {
       const intake = setup('intake', planOnly);
       runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design'], { gh: intake, log: () => {} });
       assert.equal(writesOf(intake.calls).length, 2);
+    });
+
+    it('refuses an intake ADVANCE on a marker under a non-canonical ATX heading (#77)', () => {
+      const gh = setup('intake', `Author.\n\n## requirements ##\nProse ${M}\n`);
+      throwsSdlc(
+        () => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'design'], { gh, log: () => {} }),
+        /## Requirements: 1/,
+      );
+      assert.equal(writesOf(gh.calls).length, 0);
+    });
+
+    it('refuses a design ADVANCE on a marker under a setext plan heading (#77)', () => {
+      const gh = setup('design', `Author.\n\n## Requirements\nok\n\n## Notes\n\nImplementation plan\n---\nStep ${M}\n`);
+      throwsSdlc(
+        () => runSdlc(['emit', '609', 'run-a', 'ADVANCE', '--to', 'queued'], { gh, log: () => {} }),
+        /## Implementation plan: 1/,
+      );
+      assert.equal(writesOf(gh.calls).length, 0);
     });
 
     it('a marker only in the author text does not refuse', () => {
