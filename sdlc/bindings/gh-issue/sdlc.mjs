@@ -21,7 +21,7 @@
  *   sdlc context <issue>              branch + status + issue labels/state + open PRs for branch
  *   sdlc thread  <issue>              issue text + comments, each with its author's trust;
  *                                     text by untrusted authors withheld (#17)
- *   sdlc worktree <issue> [<branch>]  add a sibling git worktree for the issue's branch
+ *   sdlc worktree <issue> [<branch>]  add the issue's git worktree at ../<repo>-wt/<issue>
  *                                     (junctions its node_modules to the main checkout's install)
  *   sdlc comment <issue> <file>       post a body-file comment (plumbing only)
  *   sdlc dup-check "<keywords>"       rank open-issue dup candidates (exit 2 if any); judgment stays with the caller
@@ -85,13 +85,25 @@ import { fileURLToPath } from 'url';
 // --- Adapt to your repo -------------------------------------------------------
 // These are the only project-specific knobs. `<DEFAULT_BRANCH>` is the
 // integration branch PRs target; `<PROD_BRANCH>` is the release branch no
-// worker ever touches. The worktree name function must match the
-// `<WORKTREE_ROOT>/<issue#>` pattern your prompts use — the dispatcher's sweep
-// only touches worktrees matching it.
+// worker ever touches. Issue worktrees live at `<WORKTREE_ROOT>/<issue#>`, the
+// rule your prompts use. This CLI takes no config for the root: it derives it
+// from the MAIN checkout as the sibling directory `<repo>-wt`, so the profile's
+// `WORKTREE_ROOT` must equal `../<repo>-wt`. `worktree` creates `<root>/<issue#>`
+// and `worktree-sweep` only touches worktrees exactly there (`matchIssueWorktree`).
 export const DEFAULT_BRANCH = 'dev'; // adapt to your repo (e.g. 'main')
 export const PROD_BRANCH = 'main'; // adapt to your repo (e.g. 'release')
-/** Sibling-worktree name for an issue: <repoName>-wt-<issue#>. */
-export const worktreeName = (repoName, issue) => `${repoName}-wt-${issue}`;
+/**
+ * `WORKTREE_ROOT` for a main checkout: its sibling `<repo>-wt`, where `<repo>`
+ * is the main checkout's directory name. `p` is the path flavour (injectable
+ * so the matcher can be tested for both platforms).
+ */
+export const worktreeRootFor = (mainRoot, p = path) => {
+  const main = p.resolve(mainRoot);
+  return p.resolve(main, '..', `${p.basename(main)}-wt`);
+};
+/** An issue's worktree: `<WORKTREE_ROOT>/<issue#>`. */
+export const issueWorktreePath = (mainRoot, issue) =>
+  path.join(worktreeRootFor(mainRoot), String(issue));
 
 export const WIP_LABEL = 'sdlc:wip';
 
@@ -883,24 +895,48 @@ export function canDeleteSquashMerged({ upstreamGone, prState, localTip, headRef
 }
 
 /**
- * Parse `git worktree list --porcelain` into the issue-scoped sibling trees this
- * sweep owns: those whose path basename matches `worktreeName(repoName, <issue#>)`.
+ * The issue number when `wtPath` is exactly `<WORKTREE_ROOT>/<issue#>` for this
+ * main checkout, else null. The parent directory must BE the root (a bare
+ * digits basename elsewhere never matches) and the last segment must be a
+ * canonical issue number: a positive decimal without leading zeros (`21`, never
+ * `021` or `0`) — exactly what `sdlc worktree` creates. The main checkout is
+ * refused outright, independent of the pattern.
+ *
+ * Both sides are compared after `resolve` in the platform's path flavour, which
+ * normalizes `/` vs `\` (git prints forward slashes on Windows) and drops
+ * trailing separators. Case: on win32 the comparison is case-insensitive (NTFS
+ * is, and git may print a drive letter or directory in a different case than
+ * `path.resolve`); everywhere else it is exact. Pure.
+ *
+ * @param {string} wtPath    a worktree path as `git worktree list` prints it
+ * @param {string} mainRoot  absolute path of the MAIN checkout
+ * @param {string} platform  `process.platform`-style; injectable for tests
+ * @returns {number|null}
+ */
+export function matchIssueWorktree(wtPath, mainRoot, platform = process.platform) {
+  const win = platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  const key = (s) => (win ? p.resolve(s).toLowerCase() : p.resolve(s));
+  const resolved = p.resolve(wtPath);
+  const leaf = p.basename(resolved);
+  if (!/^[1-9]\d*$/.test(leaf)) return null;
+  if (key(p.dirname(resolved)) !== key(worktreeRootFor(mainRoot, p))) return null;
+  if (key(resolved) === key(mainRoot)) return null; // never the main checkout
+  return Number(leaf);
+}
+
+/**
+ * Parse `git worktree list --porcelain` into the issue-scoped trees this sweep
+ * owns: those `matchIssueWorktree` accepts, i.e. exactly `<WORKTREE_ROOT>/<issue#>`.
  * The main checkout and any human-named worktree never match, so they are never
  * candidates — the pattern is the safety boundary. Pure.
  *
  * @param {string} porcelain  raw `git worktree list --porcelain` output
- * @param {string} repoName   the main repo dir basename
+ * @param {string} mainRoot   absolute path of the MAIN checkout
+ * @param {string} platform   `process.platform`-style; injectable for tests
  * @returns {Array<{ path: string, branch: string|null, issue: number }>}
  */
-export function parseWorktrees(porcelain, repoName) {
-  // Derive the regex from worktreeName() itself, so an adopter's rename of the
-  // worktree convention automatically re-scopes the sweep: mark the issue slot
-  // with a placeholder, escape the literal parts, swap in a digit capture.
-  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const marker = '\u0000';
-  const pattern = new RegExp(
-    `^${worktreeName(repoName, marker).split(marker).map(esc).join('(\\d+)')}$`,
-  );
+export function parseWorktrees(porcelain, mainRoot, platform = process.platform) {
   const trees = [];
   for (const block of (porcelain ?? '').split(/\r?\n\r?\n/)) {
     const lines = block.split(/\r?\n/).filter(Boolean);
@@ -914,10 +950,8 @@ export function parseWorktrees(porcelain, repoName) {
       }
     }
     if (!wtPath) continue;
-    // basename regardless of separator (git prints POSIX slashes even on Windows).
-    const base = wtPath.split(/[\\/]/).filter(Boolean).pop() ?? '';
-    const m = base.match(pattern);
-    if (m) trees.push({ path: wtPath, branch, issue: Number(m[1]) });
+    const issue = matchIssueWorktree(wtPath, mainRoot, platform);
+    if (issue !== null) trees.push({ path: wtPath, branch, issue });
   }
   return trees;
 }
@@ -2184,11 +2218,26 @@ function cmdThread(args, { gh, log }) {
   for (const line of lines) log(line);
 }
 
-function cmdWorktree(args, { git, log }, root) {
+function cmdWorktree(args, { git, log }) {
   const issue = requireIssue(args[0]);
+  // The sweep only matches canonical numbers (`matchIssueWorktree`), so never
+  // create a tree it could not find again.
+  if (!/^[1-9]\d*$/.test(issue)) {
+    throw new SdlcError(
+      `worktree: issue number must be a positive integer without leading zeros, got "${args[0]}"`,
+    );
+  }
   const branch = args[1] ?? `feat/${issue}`;
-  const repoName = path.basename(root);
-  const target = path.resolve(root, '..', worktreeName(repoName, issue));
+  // The MAIN checkout, not `root`: run from an issue worktree, `root` is
+  // `<repo>-wt/<N>` and would derive a different WORKTREE_ROOT.
+  const main = resolveMainCheckout(git);
+  if (main.error) {
+    throw new SdlcError(`worktree: could not resolve the main checkout (${main.error})`, {
+      next: 'run it from a normal clone (main checkout or one of its worktrees).',
+    });
+  }
+  const mainRoot = main.root;
+  const target = issueWorktreePath(mainRoot, issue);
   git(['fetch', 'origin']);
   // Reuse an existing branch if present; otherwise create it off the default branch.
   const existing = git(['branch', '--list', branch]).trim();
@@ -2198,7 +2247,7 @@ function cmdWorktree(args, { git, log }, root) {
     git(['worktree', 'add', '-b', branch, target, `origin/${DEFAULT_BRANCH}`]);
   }
   log(`worktree: ${target} (branch ${branch})`);
-  linkWorktreeNodeModules(root, target, log);
+  linkWorktreeNodeModules(mainRoot, target, log);
 }
 
 function cmdComment(args, { gh, log }) {
@@ -2593,6 +2642,55 @@ export function mainCheckoutRoot(git, root) {
   return root;
 }
 
+/**
+ * Strict main-checkout resolution for the commands that create and destroy
+ * issue worktrees (`worktree`, `worktree-sweep`), which must fail closed where
+ * `mainCheckoutRoot` (above) falls back. Accepted ONLY when
+ * `git rev-parse --path-format=absolute --git-common-dir` prints exactly one
+ * non-empty line that is an absolute path for the platform (win32: drive
+ * letter or UNC; elsewhere: leading `/`) whose last segment is exactly `.git`;
+ * the main checkout is its parent. No relative-probe fallback: git computes a
+ * relative answer from the process cwd, not from `root`. Anything else fails:
+ * a throw, empty or multi-line output, a relative path, and — as an unsupported
+ * layout — an absolute common dir not named `.git` (separate git dir,
+ * submodule `.git/modules/<x>`, bare repo). Pure apart from the injected `git`.
+ *
+ * @param {(args:string[])=>string} git
+ * @param {string} platform `process.platform`-style; injectable for tests
+ * @returns {{ root: string } | { error: string }}
+ */
+export function resolveMainCheckout(git, platform = process.platform) {
+  const win = platform === 'win32';
+  const p = win ? path.win32 : path.posix;
+  let out;
+  try {
+    out = String(git(['rev-parse', '--path-format=absolute', '--git-common-dir']) ?? '');
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    return { error: `git rev-parse --git-common-dir failed: ${why}` };
+  }
+  const lines = out.split(/\r?\n/).filter((l) => l.trim() !== '');
+  const shown = JSON.stringify(out.trim().slice(0, 80));
+  if (lines.length !== 1) {
+    return { error: `unexpected git rev-parse --git-common-dir output ${shown}` };
+  }
+  const dir = lines[0].trim();
+  const absolute = win ? /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(dir) : dir.startsWith('/');
+  if (!absolute) {
+    return { error: `git rev-parse --git-common-dir is not an absolute path: ${shown}` };
+  }
+  const resolved = p.resolve(dir);
+  const main = p.dirname(resolved);
+  if (p.basename(resolved) !== '.git' || p.dirname(main) === main) {
+    return {
+      error:
+        `unsupported layout: git common dir ${dir} is not <main checkout>/.git ` +
+        '(separate git dir, submodule or bare repo)',
+    };
+  }
+  return { root: main };
+}
+
 /** sha256 of a file's bytes; null when unreadable (missing lockfile, races). */
 function hashFile(p) {
   try {
@@ -2773,11 +2871,19 @@ function cmdGitMaint(args, { git, gh, log }) {
 
 function cmdWorktreeSweep(args, { git, gh, log, statSize = (p) => fs.statSync(p).size }, root) {
   const apply = args.includes('--apply');
-  const repoName = path.basename(root);
+  // The MAIN checkout defines WORKTREE_ROOT, so the result is the same whether
+  // this runs from it or from an issue worktree. Unresolvable → fail closed.
+  const main = resolveMainCheckout(git);
+  if (main.error) {
+    log(`worktree-sweep: could not resolve the main checkout (${main.error})` +
+      ' — removing nothing.');
+    return;
+  }
+  const mainRoot = main.root;
 
   let trees;
   try {
-    trees = parseWorktrees(git(['worktree', 'list', '--porcelain']), repoName);
+    trees = parseWorktrees(git(['worktree', 'list', '--porcelain']), mainRoot);
   } catch (err) {
     log(`worktree-sweep: could not list worktrees (${String(err.message).split('\n')[0]})`);
     return;
@@ -3361,7 +3467,7 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc advance  <issue> <to-stage>  validate + swap stage label, drop ${WIP_LABEL} (dispatcher-side swaps; workers use emit)
   sdlc context  <issue>             branch + status + issue labels/state + PRs
   sdlc thread   <issue>             issue text + comments with author trust; untrusted text withheld
-  sdlc worktree <issue> [<branch>]  add a sibling git worktree for the branch
+  sdlc worktree <issue> [<branch>]  add a git worktree for the branch at ../<repo>-wt/<issue>
   sdlc comment  <issue> <file>      post a body-file comment (plumbing)
   sdlc dup-check "<keywords>" [--limit N] [--exclude <issue>]  rank open-issue dup candidates; exit 2 if any found, 0 if clean
 

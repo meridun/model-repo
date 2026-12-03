@@ -45,6 +45,10 @@ import {
   planBranchPrune,
   parseGoneBranches,
   parseWorktrees,
+  matchIssueWorktree,
+  resolveMainCheckout,
+  worktreeRootFor,
+  issueWorktreePath,
   planWorktreeSweep,
   unlinkWorktreeRootLinks,
   linkWorktreeNodeModules,
@@ -1928,11 +1932,11 @@ describe('worktree-sweep helpers', () => {
     'HEAD aaa',
     `branch refs/heads/${DEFAULT_BRANCH}`,
     '',
-    'worktree /x/example-repo-wt-500',
+    'worktree /x/example-repo-wt/500',
     'HEAD bbb',
     'branch refs/heads/feat/500',
     '',
-    'worktree /x/example-repo-wt-641',
+    'worktree /x/example-repo-wt/641',
     'HEAD ccc',
     'detached',
     '',
@@ -1941,22 +1945,89 @@ describe('worktree-sweep helpers', () => {
     'branch refs/heads/wip/scratch',
   ].join('\n');
 
-  it('parseWorktrees keeps only worktreeName-pattern trees, extracting issue + branch', () => {
-    const trees = parseWorktrees(porcelain, 'example-repo');
+  it('parseWorktrees keeps only <WORKTREE_ROOT>/<issue#> trees, extracting issue + branch', () => {
+    const trees = parseWorktrees(porcelain, '/x/example-repo');
     assert.deepEqual(trees, [
-      { path: '/x/example-repo-wt-500', branch: 'feat/500', issue: 500 },
-      { path: '/x/example-repo-wt-641', branch: null, issue: 641 },
+      { path: '/x/example-repo-wt/500', branch: 'feat/500', issue: 500 },
+      { path: '/x/example-repo-wt/641', branch: null, issue: 641 },
     ]);
   });
 
   it('parseWorktrees ignores the main checkout and human-named worktrees', () => {
-    const paths = parseWorktrees(porcelain, 'example-repo').map((t) => t.path);
+    const paths = parseWorktrees(porcelain, '/x/example-repo').map((t) => t.path);
     assert.ok(!paths.includes('/x/example-repo'));
     assert.ok(!paths.includes('/x/my-scratch-tree'));
   });
 
   it('parseWorktrees returns [] on empty input', () => {
-    assert.deepEqual(parseWorktrees('', 'example-repo'), []);
+    assert.deepEqual(parseWorktrees('', '/x/example-repo'), []);
+  });
+
+  it('worktreeRootFor / issueWorktreePath: <parent>/<repo>-wt and <root>/<issue#>', () => {
+    assert.equal(worktreeRootFor('/x/acme', path.posix), '/x/acme-wt');
+    assert.equal(worktreeRootFor('/x/acme/', path.posix), '/x/acme-wt');
+    assert.equal(worktreeRootFor('C:/work/acme', path.win32), 'C:\\work\\acme-wt');
+    assert.equal(issueWorktreePath('/x/acme', 21), path.join(path.resolve('/x/acme-wt'), '21'));
+  });
+
+  describe('matchIssueWorktree (posix: exact, case-sensitive)', () => {
+    const m = (p) => matchIssueWorktree(p, '/x/example-repo', 'linux');
+    it('matches exactly <root>/<digits>, trailing separator ignored', () => {
+      assert.equal(m('/x/example-repo-wt/21'), 21);
+      assert.equal(m('/x/example-repo-wt/21/'), 21);
+      assert.equal(m('/x/example-repo-wt//21'), 21);
+    });
+    it('rejects every near-miss', () => {
+      for (const p of [
+        '/x/example-repo', // the main checkout
+        '/x/example-repo-wt-21', // legacy sibling form
+        '/x/example-repo-wt', // the root itself
+        '/x/example-repo-wt/21x', // digits with trailing text
+        '/x/example-repo-wt/021', // leading zero: not what `sdlc worktree` creates
+        '/x/example-repo-wt/0', // not an issue number
+        '/x/example-repo-wt/00',
+        '/x/example-repo-wt/x21', // non-digit prefix
+        '/x/example-repo-wt/scratch', // human-named tree under the root
+        '/x/example-repo-wt/21/nested', // nested below an issue tree
+        '/x/other-wt/21', // a different root
+        '/y/example-repo-wt/21', // same name, different parent
+        '/x/21', // bare digits basename elsewhere
+        '/x/Example-Repo-wt/21', // case differs: never folded on posix
+      ]) {
+        assert.equal(m(p), null, p);
+      }
+    });
+  });
+
+  describe('matchIssueWorktree (win32: separators and case normalized)', () => {
+    const main = 'C:\\Claude\\model-repo';
+    const m = (p) => matchIssueWorktree(p, main, 'win32');
+    it('matches git-style forward slashes, backslashes, case and trailing separators', () => {
+      assert.equal(m('C:/Claude/model-repo-wt/36'), 36);
+      assert.equal(m('C:\\Claude\\model-repo-wt\\36'), 36);
+      assert.equal(m('c:/Claude/model-repo-wt/36'), 36); // drive-letter case
+      assert.equal(m('C:/claude/MODEL-REPO-WT/36'), 36); // directory case
+      assert.equal(m('C:/Claude/model-repo-wt/36/'), 36);
+      assert.equal(m('C:\\Claude\\model-repo-wt\\36\\'), 36);
+      const lowerMain = 'c:/claude/model-repo/';
+      assert.equal(matchIssueWorktree('C:/Claude/model-repo-wt/36', lowerMain, 'win32'), 36);
+    });
+    it('rejects near-misses, other drives and the main checkout', () => {
+      for (const p of [
+        'C:/Claude/model-repo',
+        'c:\\claude\\model-repo\\',
+        'C:/Claude/model-repo-wt-36',
+        'C:/Claude/model-repo-wt/36x',
+        'C:/Claude/model-repo-wt/036',
+        'C:/Claude/model-repo-wt/0',
+        'C:/Claude/model-repo-wt/name',
+        'C:/Claude/model-repo-wt/36/nested',
+        'C:/Claude/other-wt/36',
+        'D:/Claude/model-repo-wt/36',
+      ]) {
+        assert.equal(m(p), null, p);
+      }
+    });
   });
 
   it('planWorktreeSweep removes clean + done, leaves active/dirty', () => {
@@ -2157,29 +2228,117 @@ describe('classifyStatusForSweep', () => {
   });
 });
 
+/** The probe answer for main checkout `/x/example-repo`, absolute on this platform. */
+const EXAMPLE_COMMON_DIR = `${path.join(path.resolve('/x/example-repo'), '.git')}\n`;
+
+/**
+ * Common-dir probe answers the strict resolver must refuse, as fake-git response maps
+ * (absolute probe key; relative key where it matters) plus the keys that throw.
+ */
+const BAD_COMMON_DIRS = (() => {
+  const ABS = 'rev-parse --path-format=absolute --git-common-dir';
+  const REL = 'rev-parse --git-common-dir';
+  const abs = (out) => ({ name: JSON.stringify(out), responses: { [ABS]: out }, throwKeys: [] });
+  return [
+    abs('.git\n'),
+    abs('fatal: whatever\n'),
+    abs('--path-format=absolute\n.git\n'),
+    abs('../.git\n'),
+    abs(''),
+    // separate git dir, submodule, bare repo: absolute but not <main>/.git
+    abs(`${path.resolve('/x/gd')}\n`),
+    abs(`${path.join(path.resolve('/x/super'), '.git', 'modules', 'lib')}\n`),
+    abs(`${path.resolve('/x/repo.git')}\n`),
+    { name: 'probe throws', responses: {}, throwKeys: [ABS, REL] },
+    // Old git: absolute probe fails, relative answers — never used (cwd-relative).
+    { name: 'relative fallback', responses: { [REL]: '../.git\n' }, throwKeys: [ABS] },
+  ];
+})();
+
+describe('resolveMainCheckout (strict, for worktree / worktree-sweep)', () => {
+  const answer = (out) => () => out;
+  it('accepts exactly one absolute <main>/.git line (posix and win32)', () => {
+    assert.deepEqual(resolveMainCheckout(answer('/x/acme/.git\n'), 'linux'), { root: '/x/acme' });
+    assert.deepEqual(resolveMainCheckout(answer('C:/work/acme/.git\n'), 'win32'), {
+      root: 'C:\\work\\acme',
+    });
+    assert.deepEqual(resolveMainCheckout(answer('c:\\work\\acme\\.git\r\n'), 'win32'), {
+      root: 'c:\\work\\acme',
+    });
+    assert.deepEqual(resolveMainCheckout(answer('//srv/share/acme/.git\n'), 'win32'), {
+      root: '\\\\srv\\share\\acme',
+    });
+  });
+
+  it('refuses relative, multi-line, fatal and empty output', () => {
+    for (const [out, platform] of [
+      ['.git\n', 'linux'],
+      ['../.git\n', 'linux'],
+      ['fatal: whatever\n', 'linux'],
+      ['--path-format=absolute\n.git\n', 'linux'],
+      ['/x/acme/.git\n/y/.git\n', 'linux'],
+      ['', 'linux'],
+      ['/x/acme/.git\n', 'win32'], // rooted but driveless: not absolute on win32
+      ['C:/work/acme/.git\n', 'linux'],
+    ]) {
+      const r = resolveMainCheckout(answer(out), platform);
+      assert.ok(r.error && !r.root, `${JSON.stringify(out)} on ${platform}`);
+    }
+  });
+
+  it('refuses separate-git-dir, submodule and bare layouts as unsupported', () => {
+    for (const out of ['/x/gd\n', '/x/super/.git/modules/lib\n', '/x/repo.git\n', '/.git\n']) {
+      const r = resolveMainCheckout(answer(out), 'linux');
+      assert.match(r.error, /^unsupported layout: .* is not <main checkout>\/\.git/, out);
+    }
+    const r = resolveMainCheckout(answer('C:/x/super/.git/modules/lib\n'), 'win32');
+    assert.match(r.error, /^unsupported layout/);
+  });
+
+  it('reports a throwing probe, never falling back to the relative form', () => {
+    const calls = [];
+    const git = (args) => {
+      calls.push(args.join(' '));
+      if (args.includes('--path-format=absolute')) throw new Error('unknown option\nmore');
+      return '../.git\n';
+    };
+    const r = resolveMainCheckout(git, 'linux');
+    assert.equal(r.error, 'git rev-parse --git-common-dir failed: unknown option');
+    assert.deepEqual(calls, ['rev-parse --path-format=absolute --git-common-dir']);
+  });
+});
+
 describe('runSdlc worktree-sweep', () => {
   const porcelain = [
     'worktree /x/example-repo',
     'HEAD aaa',
     `branch refs/heads/${DEFAULT_BRANCH}`,
     '',
-    'worktree /x/example-repo-wt-500',
+    'worktree /x/example-repo-wt/500',
     'HEAD bbb',
     'branch refs/heads/feat/500',
     '',
-    'worktree /x/example-repo-wt-641',
+    'worktree /x/example-repo-wt/641',
     'HEAD ccc',
     'branch refs/heads/feat/641',
   ].join('\n');
 
-  /** Exec fake that throws for the given arg-join keys (simulates git nonzero exit). */
+  const COMMON_DIR = 'rev-parse --path-format=absolute --git-common-dir';
+  const COMMON_DIR_REL = 'rev-parse --git-common-dir';
+
+  /**
+   * Exec fake that throws for the given arg-join keys (simulates git nonzero exit).
+   * The common-dir probe answers the main checkout `/x/example-repo` (made absolute for
+   * the running platform, as git prints it) unless overridden.
+   */
   function exec(responses = {}, throwKeys = []) {
     const calls = [];
+    const all = { [COMMON_DIR]: EXAMPLE_COMMON_DIR, ...responses };
     const fn = (args) => {
       calls.push(args);
       const key = args.join(' ');
       if (throwKeys.includes(key)) throw new Error(`nonzero: ${key}`);
-      return responses[key] ?? '';
+      return all[key] ?? '';
     };
     fn.calls = calls;
     return fn;
@@ -2202,10 +2361,12 @@ describe('runSdlc worktree-sweep', () => {
     const logs = [];
     runSdlc(['worktree-sweep', '--apply'], { git, gh, log: (m) => logs.push(m), root: '/x/example-repo' });
     const out = logs.join('\n');
-    assert.ok(out.includes('REMOVE /x/example-repo-wt-500 (#500)'));
-    assert.ok(out.includes('LEAVE /x/example-repo-wt-641 (#641)'));
-    assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(['worktree', 'remove', '/x/example-repo-wt-500'])));
-    assert.equal(git.calls.some((c) => c[0] === 'worktree' && c[1] === 'remove' && c[2] === '/x/example-repo-wt-641'), false);
+    assert.ok(out.includes('REMOVE /x/example-repo-wt/500 (#500)'));
+    assert.ok(out.includes('LEAVE /x/example-repo-wt/641 (#641)'));
+    const removes = (p) => (c) => c[0] === 'worktree' && c[1] === 'remove' && c[2] === p;
+    const remove500 = JSON.stringify(['worktree', 'remove', '/x/example-repo-wt/500']);
+    assert.ok(git.calls.some((c) => JSON.stringify(c) === remove500));
+    assert.equal(git.calls.some(removes('/x/example-repo-wt/641')), false);
     assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(['worktree', 'prune'])));
   });
 
@@ -2231,8 +2392,8 @@ describe('runSdlc worktree-sweep', () => {
 
   it('clears a 0-byte untracked stray on a done tree, then removes it (--apply)', () => {
     const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-sweep-'));
-    const wtPath = path.join(tmp, 'example-repo-wt-500');
-    fs.mkdirSync(wtPath);
+    const wtPath = path.join(tmp, 'example-repo-wt', '500');
+    fs.mkdirSync(wtPath, { recursive: true });
     const strayPath = path.join(wtPath, 'stray');
     fs.writeFileSync(strayPath, ''); // 0-byte stray
     try {
@@ -2247,6 +2408,7 @@ describe('runSdlc worktree-sweep', () => {
       ].join('\n');
       const git = exec(
         {
+          [COMMON_DIR]: `${tmp}/example-repo/.git\n`,
           'worktree list --porcelain': listPorcelain,
           [`-C ${wtPath} status --porcelain`]: '?? stray\n',
         },
@@ -2277,8 +2439,8 @@ describe('runSdlc worktree-sweep', () => {
     const git = exec(
       {
         'worktree list --porcelain': porcelain,
-        '-C /x/example-repo-wt-641 status --porcelain': '?? notes.txt\n',
-        '-C /x/example-repo-wt-500 status --porcelain': '?? notes.txt\n',
+        '-C /x/example-repo-wt/641 status --porcelain': '?? notes.txt\n',
+        '-C /x/example-repo-wt/500 status --porcelain': '?? notes.txt\n',
       },
       [
         `merge-base --is-ancestor feat/500 origin/${DEFAULT_BRANCH}`,
@@ -2301,8 +2463,187 @@ describe('runSdlc worktree-sweep', () => {
       statSize: () => 42,
     });
     const out = logs.join('\n');
-    assert.match(out, /LEAVE \/x\/example-repo-wt-500 \(#500\).*dirty/);
+    assert.match(out, /LEAVE \/x\/example-repo-wt\/500 \(#500\).*dirty/);
     assert.equal(git.calls.some((c) => c[1] === 'remove'), false);
+  });
+
+  it('run from inside an issue worktree, resolves the same root via the main checkout', () => {
+    const git = exec(
+      { 'worktree list --porcelain': porcelain },
+      [
+        `merge-base --is-ancestor feat/500 origin/${DEFAULT_BRANCH}`,
+        `merge-base --is-ancestor feat/641 origin/${DEFAULT_BRANCH}`,
+      ],
+    );
+    const gh = exec({
+      'pr list --head feat/500 --state merged --json number': '[]',
+      'pr list --head feat/641 --state merged --json number': '[]',
+      'issue view 500 --json state': '{"state":"CLOSED"}',
+      'issue view 641 --json state': '{"state":"OPEN"}',
+    });
+    const logs = [];
+    // `root` is issue 641's worktree; basename(root) would have been "641".
+    runSdlc(['worktree-sweep', '--apply'], {
+      git,
+      gh,
+      log: (m) => logs.push(m),
+      root: '/x/example-repo-wt/641',
+    });
+    const out = logs.join('\n');
+    assert.ok(out.includes('REMOVE /x/example-repo-wt/500 (#500)'));
+    assert.ok(out.includes('LEAVE /x/example-repo-wt/641 (#641)'));
+    const removed = git.calls.filter((c) => c[0] === 'worktree' && c[1] === 'remove');
+    assert.deepEqual(removed, [['worktree', 'remove', '/x/example-repo-wt/500']]);
+  });
+
+  it('fails closed when the main checkout cannot be resolved: lists and removes nothing', () => {
+    for (const { name, responses, throwKeys } of BAD_COMMON_DIRS) {
+      const git = exec({ 'worktree list --porcelain': porcelain, ...responses }, throwKeys);
+      const gh = exec({
+        'issue view 500 --json state': '{"state":"CLOSED"}',
+        'issue view 641 --json state': '{"state":"CLOSED"}',
+      });
+      const logs = [];
+      runSdlc(['worktree-sweep', '--apply'], {
+        git,
+        gh,
+        log: (m) => logs.push(m),
+        root: '/x/example-repo-wt/641',
+      });
+      const out = logs.join('\n');
+      const refusal =
+        /^worktree-sweep: could not resolve the main checkout \(.*\) — removing nothing\.$/m;
+      assert.match(out, refusal, name);
+      assert.equal(git.calls.some((c) => c[0] === 'worktree' || c[0] === 'fetch'), false, name);
+      assert.equal(gh.calls.length, 0, name);
+    }
+  });
+
+  it('says the layout is unsupported for an absolute common dir that is not <main>/.git', () => {
+    const git = exec({
+      [COMMON_DIR]: `${path.resolve('/x/gd')}\n`,
+      'worktree list --porcelain': porcelain,
+    });
+    const logs = [];
+    const deps = { git, gh: exec(), log: (m) => logs.push(m), root: '/x/gd-wt/1' };
+    runSdlc(['worktree-sweep', '--apply'], deps);
+    assert.match(logs.join('\n'), /could not resolve the main checkout \(unsupported layout: /);
+  });
+
+  it('never matches legacy <repo>-wt-<N> siblings or near-misses under the root', () => {
+    const block = (p) => [`worktree ${p}`, 'HEAD eee', 'branch refs/heads/feat/9'].join('\n');
+    const list = [
+      '/x/example-repo',
+      '/x/example-repo-wt-9',
+      '/x/example-repo-wt/9x',
+      '/x/example-repo-wt/scratch',
+      '/x/example-repo-wt/9/nested',
+      '/x/other-wt/9',
+      '/x/example-repo-wt/09',
+      '/x/example-repo-wt/0',
+    ].map(block).join('\n\n');
+    const git = exec({ 'worktree list --porcelain': list });
+    const logs = [];
+    const deps = { git, gh: exec(), log: (m) => logs.push(m), root: '/x/example-repo' };
+    runSdlc(['worktree-sweep', '--apply'], deps);
+    assert.ok(logs.join('\n').includes('worktree-sweep: no issue-scoped worktrees.'));
+    assert.equal(git.calls.some((c) => c[0] === 'worktree' && c[1] !== 'list'), false);
+  });
+});
+
+describe('runSdlc worktree', () => {
+  const COMMON_DIR = 'rev-parse --path-format=absolute --git-common-dir';
+  const expected = path.join(path.resolve('/x/example-repo', '..', 'example-repo-wt'), '7');
+
+  for (const root of ['/x/example-repo', '/x/example-repo-wt/36']) {
+    it(`reuses an existing branch at <parent>/<repo>-wt/<issue> (root ${root})`, () => {
+      const git = fakeExec({
+        [COMMON_DIR]: EXAMPLE_COMMON_DIR,
+        'branch --list feat/7': '  feat/7\n',
+      });
+      const logs = [];
+      runSdlc(['worktree', '7'], { git, log: (m) => logs.push(m), root });
+      const add = ['worktree', 'add', expected, 'feat/7'];
+      assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(add)));
+      assert.ok(logs.includes(`worktree: ${expected} (branch feat/7)`));
+    });
+
+    it(`creates a new branch off origin/${DEFAULT_BRANCH} at the same path (root ${root})`, () => {
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR });
+      runSdlc(['worktree', '7', 'fix/7-x'], { git, log: () => {}, root });
+      const add = ['worktree', 'add', '-b', 'fix/7-x', expected, `origin/${DEFAULT_BRANCH}`];
+      assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(add)));
+    });
+  }
+
+  it('links node_modules from the MAIN checkout even when run from an issue worktree', () => {
+    const base = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-wt-cmd-'));
+    try {
+      const main = path.join(base, 'acme');
+      fs.mkdirSync(path.join(main, 'node_modules'), { recursive: true });
+      fs.writeFileSync(path.join(main, 'node_modules', 'canary.txt'), 'canary');
+      const target = path.join(base, 'acme-wt', '12');
+      // Stand in for `git worktree add`: create the tree when asked to.
+      const git = (args) => {
+        if (args.join(' ') === COMMON_DIR) return `${path.join(main, '.git')}\n`;
+        if (args[0] === 'worktree' && args[1] === 'add') {
+          fs.mkdirSync(args.at(-2), { recursive: true });
+        }
+        return '';
+      };
+      const logs = [];
+      const fromWorktree = path.join(base, 'acme-wt', '5');
+      runSdlc(['worktree', '12'], { git, log: (m) => logs.push(m), root: fromWorktree });
+      assert.ok(logs.includes(`worktree: ${target} (branch feat/12)`));
+      const link = path.join(target, 'node_modules');
+      assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
+      assert.equal(fs.readFileSync(path.join(link, 'canary.txt'), 'utf8'), 'canary');
+      assert.equal(unlinkWorktreeRootLinks(target).length, 1);
+    } finally {
+      fs.rmSync(base, { recursive: true, force: true });
+    }
+  });
+
+  it('refuses when the main checkout cannot be resolved, before any fetch or worktree add', () => {
+    for (const { name, responses, throwKeys } of BAD_COMMON_DIRS) {
+      const calls = [];
+      const git = (args) => {
+        calls.push(args);
+        const key = args.join(' ');
+        if (throwKeys.includes(key)) throw new Error(`nonzero: ${key}`);
+        return responses[key] ?? '';
+      };
+      assert.throws(
+        () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/example-repo' }),
+        (err) =>
+          err instanceof SdlcError && /could not resolve the main checkout/.test(err.message),
+        name,
+      );
+      assert.equal(calls.some((c) => c[0] === 'worktree' || c[0] === 'fetch'), false, name);
+    }
+  });
+
+  it('names an unsupported layout (separate git dir / submodule) in the refusal', () => {
+    const submodule = path.join(path.resolve('/x/super'), '.git', 'modules', 'lib');
+    for (const dir of [path.resolve('/x/gd'), submodule]) {
+      const git = fakeExec({ [COMMON_DIR]: `${dir}\n` });
+      assert.throws(
+        () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/example-repo' }),
+        /could not resolve the main checkout \(unsupported layout: /,
+      );
+    }
+  });
+
+  it('refuses a non-canonical issue number before touching git', () => {
+    for (const arg of ['021', '0', '00', '#07']) {
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR });
+      assert.throws(
+        () => runSdlc(['worktree', arg], { git, log: () => {}, root: '/x/example-repo' }),
+        (err) => err instanceof SdlcError && /without leading zeros, got "/.test(err.message),
+        arg,
+      );
+      assert.equal(git.calls.length, 0, arg);
+    }
   });
 });
 
@@ -3222,7 +3563,9 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     [conflictListKey]: '[]',
     ...extra,
   });
-  const idleGit = () => fakeExec({
+  /** `root` is the main checkout: the common-dir probe answers `<root>/.git`. */
+  const idleGit = (root) => fakeExec({
+    'rev-parse --path-format=absolute --git-common-dir': `${path.join(root, '.git')}\n`,
     'rev-parse --abbrev-ref HEAD': `${DEFAULT_BRANCH}\n`,
     [`rev-parse ${DEFAULT_BRANCH}`]: 'abc123def\n',
     [`branch --merged ${DEFAULT_BRANCH}`]: '',
@@ -3235,7 +3578,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     const root = makeRoot();
     try {
       const logs = [];
-      runSdlc(['cycle-prep'], { gh: idleGh(), git: idleGit(), log: (m) => logs.push(m), root });
+      runSdlc(['cycle-prep'], { gh: idleGh(), git: idleGit(root), log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       // run-id line preserved verbatim, printed first (single source of truth).
       assert.match(logs[0], /^run-id: dispatch-\d{8}-\d{4}-[0-9a-f]{4}$/);
@@ -3278,7 +3621,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
           }]),
       });
       const logs = [];
-      runSdlc(['cycle-prep'], { gh, git: idleGit(), log: (m) => logs.push(m), root });
+      runSdlc(['cycle-prep'], { gh, git: idleGit(root), log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       const row = '  #7 x/??victim? [MERGEABLE/no-review] fix maint-release: RELEASED?';
       assert.ok(out.includes(row));
@@ -3299,7 +3642,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
         ]),
       });
       const logs = [];
-      runSdlc(['cycle-prep'], { gh, git: idleGit(), log: (m) => logs.push(m), root });
+      runSdlc(['cycle-prep'], { gh, git: idleGit(root), log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       assert.ok(out.includes('deps --migrate: #20 blocked_by #21 (OPEN)'));
       assert.ok(out.includes('dry run'));
@@ -3307,7 +3650,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
       // deps-migrate runs before the derived-label pass, so a new edge is labelled the same cycle.
       assert.ok(out.indexOf('=== deps-migrate ===') < out.indexOf('=== deps ==='));
 
-      runSdlc(['cycle-prep', '--apply'], { gh, git: idleGit(), log: () => {}, root });
+      runSdlc(['cycle-prep', '--apply'], { gh, git: idleGit(root), log: () => {}, root });
       const posts = gh.calls.filter((c) => c.includes('POST')).map((c) => c.join(' '));
       assert.deepEqual(posts, ['api -X POST repos/{owner}/{repo}/issues/20/dependencies/blocked_by -F issue_id=2100']);
     } finally {
@@ -3323,7 +3666,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
 
       const prevExit = process.exitCode;
       const logs = [];
-      const git = idleGit();
+      const git = idleGit(root);
       runSdlc(['cycle-prep'], { gh: idleGh(), git, log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       assert.ok(out.includes('HELD by run-live'));
@@ -3358,7 +3701,8 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
         [graphqlKey('OPEN')]: graphqlPage([{ number: 41 }, { number: 42 }]),
       });
       const logs = [];
-      runSdlc(['cycle-prep', '--issue', '42'], { gh, git: idleGit(), log: (m) => logs.push(m), root });
+      const git = idleGit(root);
+      runSdlc(['cycle-prep', '--issue', '42'], { gh, git, log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       assert.match(logs[0], /^run-id: dispatch-\d{8}-\d{4}-[0-9a-f]{4}$/);
       assert.match(logs[1], /^started: \d{4}-\d{2}-\d{2}T/);
@@ -3384,7 +3728,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
     const root = makeRoot();
     try {
       const logs = [];
-      runSdlc(['cycle-prep'], { gh: idleGh(), git: idleGit(), log: (m) => logs.push(m), root });
+      runSdlc(['cycle-prep'], { gh: idleGh(), git: idleGit(root), log: (m) => logs.push(m), root });
       assert.equal(logs.some((l) => /focus/.test(l)), false);
       assert.match(logs[logs.length - 1], /maintenance previewed\.$/);
     } finally {
@@ -3398,7 +3742,13 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
       const gh = idleGh();
       const logs = [];
       throwsSdlc(
-        () => runSdlc(['cycle-prep', '--issue', 'x1'], { gh, git: idleGit(), log: (m) => logs.push(m), root }),
+        () =>
+          runSdlc(['cycle-prep', '--issue', 'x1'], {
+            gh,
+            git: idleGit(root),
+            log: (m) => logs.push(m),
+            root,
+          }),
         /expected an issue number/,
       );
       assert.deepEqual(logs, []);
@@ -3424,7 +3774,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
           JSON.stringify(trusted([{ body: 'sdlc:claim run-dead build', createdAt: oldIso }])),
       });
       const logs = [];
-      runSdlc(['cycle-prep'], { gh, git: idleGit(), log: (m) => logs.push(m), root });
+      runSdlc(['cycle-prep'], { gh, git: idleGit(root), log: (m) => logs.push(m), root });
       const out = logs.join('\n');
       assert.ok(out.includes('gate: REAP #7'));
       assert.ok(out.includes(`reaped: removed ${WIP_LABEL} from #7`));

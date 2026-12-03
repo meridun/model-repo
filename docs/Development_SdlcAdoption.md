@@ -71,7 +71,7 @@ the profile stays authoritative). Required keys:
 | `WORKER_AGENT` | The isolated worker agent's `subagent_type` name | `acme-sdlc-worker` |
 | `DEFAULT_BRANCH` | Integration branch — PRs target it, branches cut from it | `dev` or `main` |
 | `PROD_BRANCH` | Release branch — **off-limits** to all workers | `main` or `release` |
-| `WORKTREE_ROOT` | Where issue-scoped worktrees live | `../acme-wt` |
+| `WORKTREE_ROOT` | Where issue-scoped worktrees live; issue N's is `<WORKTREE_ROOT>/<N>`. With `gh-issue` it must be `../<repo>-wt` (§ 4) | `../acme-wt` |
 | `BUILD_CMD` | Build/compile/launch the software for a real run | `npm run build` |
 | `TEST_CMD` | Targeted test run (build stage) | `npm test -- <path>` |
 | `FULL_SUITE_CMD` | Full test suite (verify stage) | `npm test` |
@@ -113,8 +113,15 @@ with the reference CLI); [Development_SdlcProfileExample_AdoFeature.md](Developm
 ## 4. The gh-issue deterministic core (recommended)
 
 `sdlc/bindings/gh-issue/sdlc.mjs` (plain Node, no dependencies) ships in the copied tree. Adapt
-the constants at its top — `DEFAULT_BRANCH`, `PROD_BRANCH`, and the worktree naming function —
-and set `SDLC_CLI` in the profile. `sdlc worktree` junctions each new worktree's `node_modules`
+the constants at its top — `DEFAULT_BRANCH`, `PROD_BRANCH`, and the worktree root function —
+and set `SDLC_CLI` in the profile. The CLI derives `<WORKTREE_ROOT>` from the main checkout as
+its sibling `<repo>-wt` (`<repo>` is the main checkout's directory name), so bind
+`WORKTREE_ROOT` to `../<repo>-wt`: `sdlc worktree <N>` creates `../<repo>-wt/<N>`, and
+`sdlc worktree-sweep` only ever touches worktrees exactly there (parent is the root, last segment
+a canonical issue number: positive, no leading zeros). Both commands need an ordinary clone whose
+git common dir is `<main checkout>/.git`; they refuse separate-git-dir, submodule and bare
+layouts (`sdlc/bindings/gh-issue/BINDING.md`). `sdlc worktree` junctions each new worktree's
+`node_modules`
 to the main checkout's install (see the shared-install rule in `sdlc/README.md`); non-Node
 projects simply get a `no-source` no-op. The prompts already route every claim, emit, gate, lock,
 and dependency ritual through it wherever the binding says **CLI**.
