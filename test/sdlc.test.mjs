@@ -2541,6 +2541,18 @@ describe('classifyStatusForSweep', () => {
 /** The probe answer for main checkout `/x/example-repo`, absolute on this platform. */
 const EXAMPLE_COMMON_DIR = `${path.join(path.resolve('/x/example-repo'), '.git')}\n`;
 
+/** The resolver's cross-check probe, and its answer run from main checkout `/x/example-repo`. */
+const MAIN_PROBE = 'rev-parse --path-format=absolute --git-dir --show-toplevel';
+const EXAMPLE_MAIN_PROBE =
+  `${path.join(path.resolve('/x/example-repo'), '.git')}\n${path.resolve('/x/example-repo')}\n`;
+
+/** A separate git dir named `.git` outside its checkout, as both probes answer it (#64). */
+const SEPARATE_DOT_GIT = {
+  'rev-parse --path-format=absolute --git-common-dir':
+    `${path.join(path.resolve('/x/elsewhere'), '.git')}\n`,
+  [MAIN_PROBE]: `${path.join(path.resolve('/x/elsewhere'), '.git')}\n${path.resolve('/x/co')}\n`,
+};
+
 /**
  * Common-dir probe answers the strict resolver must refuse, as fake-git response maps
  * (absolute probe key; relative key where it matters) plus the keys that throw.
@@ -2559,7 +2571,9 @@ const BAD_COMMON_DIRS = (() => {
     abs(`${path.resolve('/x/gd')}\n`),
     abs(`${path.join(path.resolve('/x/super'), '.git', 'modules', 'lib')}\n`),
     abs(`${path.resolve('/x/repo.git')}\n`),
-    { name: 'probe throws', responses: {}, throwKeys: [ABS, REL] },
+    // separate git dir that is itself named .git, outside the checkout (#64)
+    { name: 'separate git dir named .git', responses: { ...SEPARATE_DOT_GIT }, throwKeys: [] },
+    { name: 'probe throws',responses: {}, throwKeys: [ABS, REL] },
     // Old git: absolute probe fails, relative answers — never used (cwd-relative).
     { name: 'relative fallback', responses: { [REL]: '../.git\n' }, throwKeys: [ABS] },
   ];
@@ -2567,17 +2581,94 @@ const BAD_COMMON_DIRS = (() => {
 
 describe('resolveMainCheckout (strict, for worktree / worktree-sweep)', () => {
   const answer = (out) => () => out;
+  const COMMON = 'rev-parse --path-format=absolute --git-common-dir';
+  /**
+   * Keyed fake: `common` answers the common-dir probe, `probe` the cross-check probe
+   * (a string, or an Error to throw). Records every call.
+   */
+  const keyed = (common, probe) => {
+    const calls = [];
+    const fn = (args) => {
+      const key = args.join(' ');
+      calls.push(key);
+      if (key === COMMON) return common;
+      if (key === MAIN_PROBE) {
+        if (probe instanceof Error) throw probe;
+        return probe;
+      }
+      return '';
+    };
+    fn.calls = calls;
+    return fn;
+  };
+  /** Keyed fake for a plain main checkout: git dir is `common`, top level its parent. */
+  const mainAt = (common, top) => keyed(common, `${common.trim()}\n${top}\n`);
+
   it('accepts exactly one absolute <main>/.git line (posix and win32)', () => {
-    assert.deepEqual(resolveMainCheckout(answer('/x/acme/.git\n'), 'linux'), { root: '/x/acme' });
-    assert.deepEqual(resolveMainCheckout(answer('C:/work/acme/.git\n'), 'win32'), {
+    assert.deepEqual(resolveMainCheckout(mainAt('/x/acme/.git\n', '/x/acme'), 'linux'), {
+      root: '/x/acme',
+    });
+    assert.deepEqual(resolveMainCheckout(mainAt('C:/work/acme/.git\n', 'C:/work/acme'), 'win32'), {
       root: 'C:\\work\\acme',
     });
-    assert.deepEqual(resolveMainCheckout(answer('c:\\work\\acme\\.git\r\n'), 'win32'), {
-      root: 'c:\\work\\acme',
-    });
-    assert.deepEqual(resolveMainCheckout(answer('//srv/share/acme/.git\n'), 'win32'), {
-      root: '\\\\srv\\share\\acme',
-    });
+    const backslash = mainAt('c:\\work\\acme\\.git\r\n', 'c:/work/acme');
+    assert.deepEqual(resolveMainCheckout(backslash, 'win32'), { root: 'c:\\work\\acme' });
+    const unc = mainAt('//srv/share/acme/.git\n', '//srv/share/acme');
+    assert.deepEqual(resolveMainCheckout(unc, 'win32'), { root: '\\\\srv\\share\\acme' });
+  });
+
+  it('refuses a separate git dir named .git outside its checkout (#64, posix and win32)', () => {
+    const posix = keyed('/x/elsewhere/.git\n', '/x/elsewhere/.git\n/x/co\n');
+    const r = resolveMainCheckout(posix, 'linux');
+    assert.match(r.error ?? '', /^unsupported layout: .*separate git dir/);
+    assert.equal(r.root, undefined);
+    const win = keyed('C:/x/elsewhere/.git\n', 'C:/x/elsewhere/.git\nC:/x/co\n');
+    const w = resolveMainCheckout(win, 'win32');
+    assert.match(w.error ?? '', /^unsupported layout: .*separate git dir/);
+    assert.equal(w.root, undefined);
+  });
+
+  it('accepts a main checkout whose probes differ only in drive case and separators (win32)', () => {
+    const git = keyed('C:/work/acme/.git\n', 'c:\\work\\acme\\.git\r\nc:\\Work\\ACME\r\n');
+    assert.deepEqual(resolveMainCheckout(git, 'win32'), { root: 'C:\\work\\acme' });
+    // posix compares exactly: a case mismatch there is a different directory.
+    const posix = keyed('/x/acme/.git\n', '/x/acme/.git\n/x/ACME\n');
+    assert.match(resolveMainCheckout(posix, 'linux').error ?? '', /^unsupported layout/);
+  });
+
+  it('resolves an issue worktree to the main checkout (posix and win32)', () => {
+    const posix = keyed('/x/acme/.git\n', '/x/acme/.git/worktrees/5\n/x/acme-wt/5\n');
+    assert.deepEqual(resolveMainCheckout(posix, 'linux'), { root: '/x/acme' });
+    const win = keyed('C:/x/acme/.git\n', 'c:/X/acme/.git/worktrees/5\nC:/x/acme-wt/5\n');
+    assert.deepEqual(resolveMainCheckout(win, 'win32'), { root: 'C:\\x\\acme' });
+  });
+
+  it('refuses a linked worktree whose git dir is not under <common>/worktrees', () => {
+    for (const gitDir of ['/x/acme/.git/modules/5', '/x/other/.git/worktrees/5', '/x/acme/.git/worktrees']) {
+      const git = keyed('/x/acme/.git\n', `${gitDir}\n/x/acme-wt/5\n`);
+      assert.match(resolveMainCheckout(git, 'linux').error ?? '', /^unsupported layout/, gitDir);
+    }
+  });
+
+  it('refuses a throwing, wrong-length or relative cross-check probe, with no further calls', () => {
+    const cases = [
+      [new Error('fatal: this operation must be run in a work tree\nmore'), 'linux'],
+      ['/x/acme/.git\n', 'linux'],
+      ['/x/acme/.git\n/x/acme\n/x/extra\n', 'linux'],
+      ['', 'linux'],
+      ['.git\n/x/acme\n', 'linux'],
+      ['/x/acme/.git\n../acme\n', 'linux'],
+      ['/x/acme/.git\n/x/acme\n', 'win32'], // rooted but driveless: not absolute on win32
+    ];
+    for (const [probe, platform] of cases) {
+      const common = platform === 'win32' ? 'C:/x/acme/.git\n' : '/x/acme/.git\n';
+      const git = keyed(common, probe);
+      const r = resolveMainCheckout(git, platform);
+      assert.ok(r.error && !r.root, `${String(probe)} on ${platform}`);
+      assert.deepEqual(git.calls, [COMMON, MAIN_PROBE], String(probe));
+    }
+    const thrown = resolveMainCheckout(keyed('/x/acme/.git\n', new Error('boom\nmore')), 'linux');
+    assert.equal(thrown.error, 'git rev-parse --git-dir --show-toplevel failed: boom');
   });
 
   it('refuses relative, multi-line, fatal and empty output', () => {
@@ -2643,7 +2734,7 @@ describe('runSdlc worktree-sweep', () => {
    */
   function exec(responses = {}, throwKeys = []) {
     const calls = [];
-    const all = { [COMMON_DIR]: EXAMPLE_COMMON_DIR, ...responses };
+    const all = { [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE, ...responses };
     const fn = (args) => {
       calls.push(args);
       const key = args.join(' ');
@@ -2719,6 +2810,7 @@ describe('runSdlc worktree-sweep', () => {
       const git = exec(
         {
           [COMMON_DIR]: `${tmp}/example-repo/.git\n`,
+          [MAIN_PROBE]: `${tmp}/example-repo/.git\n${tmp}/example-repo\n`,
           'worktree list --porcelain': listPorcelain,
           [`-C ${wtPath} status --porcelain`]: '?? stray\n',
         },
@@ -2840,6 +2932,16 @@ describe('runSdlc worktree-sweep', () => {
     assert.match(logs.join('\n'), /could not resolve the main checkout \(unsupported layout: /);
   });
 
+  it('refuses a separate git dir named .git outside the checkout: no worktree or gh calls (#64)', () => {
+    const git = exec({ ...SEPARATE_DOT_GIT, 'worktree list --porcelain': porcelain });
+    const gh = exec();
+    const logs = [];
+    runSdlc(['worktree-sweep', '--apply'], { git, gh, log: (m) => logs.push(m), root: '/x/co' });
+    assert.match(logs.join('\n'), /could not resolve the main checkout \(unsupported layout: /);
+    assert.equal(git.calls.some((c) => c[0] === 'worktree'), false);
+    assert.equal(gh.calls.length, 0);
+  });
+
   it('never matches legacy <repo>-wt-<N> siblings or near-misses under the root', () => {
     const block = (p) => [`worktree ${p}`, 'HEAD eee', 'branch refs/heads/feat/9'].join('\n');
     const list = [
@@ -2869,6 +2971,7 @@ describe('runSdlc worktree', () => {
     it(`reuses an existing branch at <parent>/<repo>-wt/<issue> (root ${root})`, () => {
       const git = fakeExec({
         [COMMON_DIR]: EXAMPLE_COMMON_DIR,
+        [MAIN_PROBE]: EXAMPLE_MAIN_PROBE,
         'branch --list feat/7': '  feat/7\n',
       });
       const logs = [];
@@ -2879,7 +2982,7 @@ describe('runSdlc worktree', () => {
     });
 
     it(`creates a new branch off origin/${DEFAULT_BRANCH} at the same path (root ${root})`, () => {
-      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR });
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
       runSdlc(['worktree', '7', 'fix/7-x'], { git, log: () => {}, root });
       const add = ['worktree', 'add', '-b', 'fix/7-x', expected, `origin/${DEFAULT_BRANCH}`];
       assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(add)));
@@ -2896,6 +2999,7 @@ describe('runSdlc worktree', () => {
       // Stand in for `git worktree add`: create the tree when asked to.
       const git = (args) => {
         if (args.join(' ') === COMMON_DIR) return `${path.join(main, '.git')}\n`;
+        if (args.join(' ') === MAIN_PROBE) return `${path.join(main, '.git')}\n${main}\n`;
         if (args[0] === 'worktree' && args[1] === 'add') {
           fs.mkdirSync(args.at(-2), { recursive: true });
         }
@@ -2944,9 +3048,20 @@ describe('runSdlc worktree', () => {
     }
   });
 
+  it('refuses a separate git dir named .git outside the checkout, before any fetch (#64)', () => {
+    const git = fakeExec({ ...SEPARATE_DOT_GIT });
+    assert.throws(
+      () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/co' }),
+      (err) =>
+        err instanceof SdlcError &&
+        /could not resolve the main checkout \(unsupported layout: /.test(err.message),
+    );
+    assert.equal(git.calls.some((c) => c[0] === 'worktree' || c[0] === 'fetch'), false);
+  });
+
   it('refuses a non-canonical issue number before touching git', () => {
     for (const arg of ['021', '0', '00', '#07']) {
-      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR });
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
       assert.throws(
         () => runSdlc(['worktree', arg], { git, log: () => {}, root: '/x/example-repo' }),
         (err) => err instanceof SdlcError && /without leading zeros, got "/.test(err.message),
@@ -3876,6 +3991,7 @@ describe('cycle-prep (one-shot pre-dispatch sequence)', () => {
   /** `root` is the main checkout: the common-dir probe answers `<root>/.git`. */
   const idleGit = (root, extra = {}) => fakeExec({
     'rev-parse --path-format=absolute --git-common-dir': `${path.join(root, '.git')}\n`,
+    [MAIN_PROBE]: `${path.join(root, '.git')}\n${root}\n`,
     'rev-parse --abbrev-ref HEAD': `${DEFAULT_BRANCH}\n`,
     [`rev-parse ${DEFAULT_BRANCH}`]: 'abc123def\n',
     [`branch --merged ${DEFAULT_BRANCH}`]: '',

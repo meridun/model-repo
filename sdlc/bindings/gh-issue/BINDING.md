@@ -140,9 +140,16 @@ checkout's directory name. The profile's `WORKTREE_ROOT` must therefore equal `.
 (`resolveMainCheckout`): `git rev-parse --path-format=absolute --git-common-dir` must print
 exactly one line, an absolute path whose last segment is `.git`, and the main checkout is its
 parent — the same answer from inside any issue worktree. There is no relative-path fallback.
-Anything else is a resolution failure, including the layouts this rule does not support (a
-separate git dir, a submodule's `.git/modules/<name>`, a bare repo): `worktree` refuses before
-any fetch or `worktree add`, and the sweep lists nothing, removes nothing and says why.
+A cross-check must also pass: `git rev-parse --path-format=absolute --git-dir --show-toplevel`
+prints exactly two absolute lines. Run from the main checkout (git dir = common dir), its top
+level must be that same parent; run from a linked worktree, its git dir must be
+`<common dir>/worktrees/<name>`. Anything else is a resolution failure, including the layouts
+this rule does not support (a separate git dir, even one itself named `.git`, a submodule's
+`.git/modules/<name>`, a bare repo): `worktree` refuses before any fetch or `worktree add`, and
+the sweep lists nothing, removes nothing and says why. One exception git itself hides: run from
+a *linked worktree* of a separate git dir named `.git`, git names that dir's parent as the main
+worktree, so the CLI follows it — `worktree` creates under that wrong root and the sweep matches
+nothing, removing nothing outside `<root>/<N>`.
 `sdlc worktree <N>` takes only a canonical issue number (positive, no leading zeros) and creates
 `<WORKTREE_ROOT>/<N>`; `sdlc worktree-sweep` considers a worktree only when its resolved path is
 exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main

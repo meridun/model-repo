@@ -51,6 +51,12 @@ convention are in
   preview no longer prunes local branches. The preview still fetches with prune (remote-tracking
   refs only), takes and releases the machine lock, and runs the gate reap; `dispatch.md` and the
   gh-issue binding now say so.
+- Separate git dir named `.git` refused (#64). `sdlc worktree` and `sdlc worktree-sweep` now
+  cross-check the main checkout with `git rev-parse --path-format=absolute --git-dir
+  --show-toplevel`, so a separate git dir that is itself named `.git` and sits outside its
+  checkout is refused as an unsupported layout instead of resolving to the wrong root. Run from a
+  linked worktree of such a repo, git hides the layout; that case is documented in the gh-issue
+  binding (a miss, never a wrong removal).
 
 ### Porting notes
 
@@ -117,6 +123,11 @@ convention are in
   (ancestry-merged): …|none`, `would prune (squash-merged): …` and a closing `git-maint: dry run
   — re-run with --apply …` line. `cycle-prep --apply` passes the flag through; `cycle-prep`
   alone no longer deletes branches or updates the default branch.
+  Separate git dir (#64): `resolveMainCheckout` makes one more `git` call, `rev-parse
+  --path-format=absolute --git-dir --show-toplevel`, and refuses when the main checkout's top
+  level is not the common dir's parent or a linked worktree's git dir is not under
+  `<common dir>/worktrees/`; a bare repo named `.git` now fails that probe. A fork that adapted
+  `resolveMainCheckout` ports the extra probe; test fakes for it must answer the new call.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
