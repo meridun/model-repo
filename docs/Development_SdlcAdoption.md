@@ -127,7 +127,8 @@ and the gh/git executors injectable, so you can unit-test your adaptations witho
 
 The dependency gate needs `gh` ≥ 2.86 (native issue-dependency fields in GraphQL) and a token
 with `repo` scope; on a failure the `lanes` / `cycle-prep` report says `deps: edge query FAILED`
-and that cycle degrades to the label-only gate rather than aborting.
+and that cycle degrades to the label-only gate rather than aborting. The same query carries each
+issue's author trust, so on that failure only `sdlc:vouched` issues stay eligible.
 
 ### 4a. Migrate prose dependencies to native edges (on adoption, then every cycle)
 
@@ -248,6 +249,13 @@ Cadence: hourly is typical (the 2h reap threshold assumes ≤ hourly). Options:
 
 **Enable it only once your queue depth justifies the spend** — each cycle costs tokens per non-empty
 lane. Until then, run it manually on demand.
+
+**On a public repo, know the trust gate first.** With `gh-issue`, only issues filed by an owner,
+org member or collaborator are eligible, claimable or enrolled; anyone else's issue waits until a
+human with triage rights reads it and adds `sdlc:vouched` (created by the `labels.md` script).
+Comments by anyone else are never read as pipeline markers or sanctions, and `sdlc thread`
+withholds their text. Never put `sdlc:vouched` in an issue template. See the binding's
+§3 *Author trust* for what stays exposed.
 
 **Dispatcher sizing:** keep the dispatcher itself mid-tier (sonnet-class) even once its steps are
 CLI-scripted — a dispatch failure is systemic (a whole cycle misroutes), not per-issue like a worker

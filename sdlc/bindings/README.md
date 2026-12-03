@@ -20,7 +20,10 @@ core changes.
 2. **Spine form** — collapsed tail (ship opens the PR, merge closes) or explicit
    `ready → shipping → complete`.
 3. **Marker substrate** — what carries `stage:<name>`, `sdlc:wip`, `sdlc:needs-human`,
-   `sdlc:hold`, and the priority order. Names are canonical; the substrate is the binding's.
+   `sdlc:hold`, and the priority order. Names are canonical; the substrate is the binding's. Plus
+   the **author-trust rule**: who counts as a trusted author (read from server-side data, unknown
+   = untrusted), how a human vouches for an issue from anyone else, and how a comment's author is
+   read. A tracker that only trusted people can write to may say every author is trusted.
 4. **Lock-substrate class** (`<SDLC_DOCS>/Development_SdlcComposability.md` VP1) — append-only server-timestamped record
    (needs a claim-verify ritual and a named settled/live boundary event) or compare-and-swap (one
    conditional write). Plus how a lock's **age and owner are proven server-side** for the reaper.
@@ -40,9 +43,9 @@ Read-side (never mutate):
 
 | Op | Contract |
 |---|---|
-| `snapshot` | every open issue: id, stage marker(s), control markers, priority, created-at, open-blocker state. One call serves a whole dispatch cycle; workers self-query only on manual runs. |
-| `read <issue>` | the evidence record: artifact sections + comments, in order. |
-| `history <issue>` | the claim and outcome records (`sdlc:claim …` / `sdlc:emit …`) with server timestamps — bounce cap, idempotency, claim-verify. |
+| `snapshot` | every open issue: id, stage marker(s), control markers, priority, created-at, open-blocker state, author trust. One call serves a whole dispatch cycle; workers self-query only on manual runs. |
+| `read <issue>` | the evidence record: artifact sections + comments, in order, each comment marked trusted or untrusted, with an untrusted author's text withheld. |
+| `history <issue>` | the claim and outcome records (`sdlc:claim …` / `sdlc:emit …`) with server timestamps — bounce cap, idempotency, claim-verify. Records by untrusted authors are ignored. |
 | `dep-read` | blocked-by edges for open issues with each blocker's open/closed state. |
 | `dup-search <keywords>` | candidate duplicates among open issues (closed too, on request); judgment stays with the caller. |
 | `in-flight <stage>` | open issues at a given stage (collision sweep). |
@@ -54,7 +57,7 @@ Write-side, worker:
 
 | Op | Contract |
 |---|---|
-| `claim <issue> <run-id> <lane>` | take the lock: `sdlc:wip` on, owner + server timestamp recorded, ownership verified; non-zero / "lost" on a lost race. `next <lane> <run-id>` picks the next eligible issue by the binding's order and claims it. |
+| `claim <issue> <run-id> <lane>` | refuse an issue that is neither by a trusted author nor vouched; otherwise take the lock: `sdlc:wip` on, owner + server timestamp recorded, ownership verified; non-zero / "lost" on a lost race. `next <lane> <run-id>` picks the next eligible issue by the binding's order and claims it. |
 | `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math, then lock release — atomically, refusing when `run-id` doesn't own the live claim. |
 | `comment <issue> <body>` | protocol traffic on the comment channel. |
 | `write-section <issue> <heading> <body>` | create/replace one owned artifact section, preserving everything else. |
@@ -69,7 +72,7 @@ Write-side, dispatcher:
 |---|---|
 | `reap <issue>` | verify-before-write: re-prove the lock's age, then strip `sdlc:wip` only, leave every other marker, record the reap on the issue. |
 | `advance <issue> <stage>` | dispatcher-side stage swap (the conflict bounce), validated against the stage graph, verify-before-write. |
-| `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write. |
+| `stage-repair <issue>` | zero stage markers → `stage:intake`, verify-before-write; refuses an issue that is neither by a trusted author nor vouched, or is on `sdlc:hold`. |
 | `park <issue> <reason>` | `sdlc:needs-human` + comment (multi-stage marker, stalled worker). |
 | `dep-migrate` | *(optional)* convert line-leading prose declarations (`Depends on #n`, `Blocked by #n`, `**Dependencies:** …`) in open-issue records into edges; idempotent; unresolvable references logged as skipped. Run every cycle and by intake. |
 | `readiness-derive` | *(optional)* rewrite derived readiness markers from edges + lint (edge-less `blocked`, cycles). |

@@ -49,8 +49,10 @@ binding in full — with only these deltas:
    `cycle-prep --apply`. Maintenance, gate, deps, sweep, and integrity sections stay global; only
    the `=== lanes ===` eligible lists are filtered to #<N>, and the section carries a
    `focus #<N>: …` verdict line. If the verdict is anything other than `eligible in <lane>`
-   (ineligible, queued, no/multiple stage labels, not open), run no workers: still do Step 0b and
-   write the digest, reporting the verdict as the stop reason.
+   (ineligible — `untrusted` included —, queued, no/multiple stage labels, not open), run no
+   workers: still do Step 0b and write the digest, reporting the verdict as the stop reason. A
+   `no stage label` #<N> is enrolled by Step 0b only if the `enrol` line lists it (trusted or
+   vouched, not held); otherwise it stays where it is.
 2. **Focus the re-query.** When a worker ADVANCEs #<N> into another lane, re-query with
    `sdlc lanes --issue <N>` (not an unfiltered lane query) and read its `focus` line to decide
    whether that lane runs next. Run lanes strictly **serially**, one worker at a time, each

@@ -134,7 +134,7 @@ visually collides with a maturity or readiness axis rendered with icons.
 
 - `stage:intake` · `stage:design` · `stage:build` · `stage:verify` · `stage:audit` · `stage:ship`
   — the lane an issue is in. **Exactly one per open issue** — the dispatcher's integrity check
-  auto-repairs a zero-stage issue to `stage:intake` and parks a multi-stage one (see
+  auto-repairs a trusted zero-stage issue to `stage:intake` and parks a multi-stage one (see
   [the gh-issue binding's labels.md](../sdlc/bindings/gh-issue/labels.md)).
 - `stage:queued` — **workerless**. The human throttle between design and build: the only gate a human
   must open by hand. What the human reviews there is design's `## Implementation plan` in the issue
@@ -147,14 +147,19 @@ visually collides with a maturity or readiness axis rendered with icons.
 - `sdlc:needs-human` — parked. A worker hit something only a human can decide. Automation never
   advances or reaps a parked item; it re-enters its lane when the human clears the label.
 - `sdlc:hold` — human keep-off. No worker touches it.
+- `sdlc:vouched` — a human's go-ahead for an issue whose author is not trusted (the repo may be
+  public). Without it such an issue is never eligible, claimed or enrolled; it vouches for the
+  issue, never for its comments.
 - `priority:critical` › `priority:medium` › `priority:future` — CLAIM order within a lane, then FIFO by
   creation date.
 
 Full `gh`-scriptable list: [the gh-issue binding's labels.md](../sdlc/bindings/gh-issue/labels.md).
 
-**Four ineligibility axes, re-evaluated fresh every cycle.** A lane's depth is not its eligible
+**Five ineligibility axes, re-evaluated fresh every cycle.** A lane's depth is not its eligible
 count: an issue is skipped while it carries a live `sdlc:wip`, `sdlc:needs-human`, or `sdlc:hold`,
-**or has any open blocker on a native issue-dependency edge**. The dependency axis is the one
+while its author is untrusted and nobody added `sdlc:vouched` (GitHub `authorAssociation` other
+than OWNER / MEMBER / COLLABORATOR; unknown counts as untrusted), **or while it has any open
+blocker on a native issue-dependency edge**. The dependency axis is the one
 that's easy to leave out — without it a `blocked` item sits in `stage:build` fully claimable, and
 matching prose `Depends on` lines by regex instead reads "does not depend on ..." as an edge.
 Edges, not labels and not prose, are authoritative: the `blocked`/`ready` labels are *derived*
@@ -162,8 +167,11 @@ from edge state (`sdlc deps --apply`, which also lints a label with no edge behi
 dependency cycle), `sdlc deps --migrate` converts legacy prose lines into real edges once, and any
 prose that stays is a human mirror. Because the gate re-reads live edges each cycle, closing a
 blocker unblocks its dependents on the next cycle with no sweep involved. `sdlc lanes` appends a
-`(hold N, needs-human N, wip N)` breakdown whenever depth exceeds eligibility, so a snapshot bug
-is distinguishable from expected ineligibility without extra queries.
+`(hold N, needs-human N, wip N, untrusted N, blocked N)` breakdown whenever depth exceeds
+eligibility, so a snapshot bug is distinguishable from expected ineligibility without extra
+queries. The same trust rule applies to comments: every marker parser ignores an untrusted
+author's comment, and `sdlc thread` (the worker's view of an issue) withholds its text, so a
+stranger can neither forge a claim or outcome nor sanction a human-reserved decision.
 
 Flags are **orthogonal to the lane**: they gate whether a worker may claim the issue, never which
 lane it belongs to. That is what makes `sdlc:hold` useful — you can hand-work an issue without
@@ -364,7 +372,8 @@ The **stage-label integrity check** is a hand-edit backstop, not a duplicate of 
 transition validation. The invariant is *exactly one lane label per open issue*: zero makes an
 issue invisible to every lane forever (a triage escapee), two makes it eligible in two lanes at
 once. The dispatcher counts labels in the snapshot it already holds — no new query — and repairs a
-zero-stage issue to `stage:intake` (re-entering at the front for re-routing) or parks a
+zero-stage issue to `stage:intake` (re-entering at the front for re-routing; only a trusted or
+vouched issue not on `sdlc:hold`, which `sdlc stage-repair` re-checks before writing) or parks a
 multi-stage one, leaving its labels untouched because a snapshot can't adjudicate the right stage.
 The CLI never creates either state; labels edited by hand or by outside tooling still can, so the
 runtime check stays.
@@ -446,7 +455,9 @@ or unknown lane labels routes to a human instead of being interpreted.
   checked against the integration branch's tip commit date, so a stuck conflict is re-nudged once
   per advance rather than every cycle, and a resolved-then-reopened conflict is still flagged. The
   scan never merges, updates, or closes a PR — that stays human-gated, mirroring the queued
-  throttle and the human merge at the tail.
+  throttle and the human merge at the tail. Only a same-repository PR by a trusted author drives
+  it (#17): a fork PR, or one whose author association is untrusted or unreadable, is skipped with
+  a logged line, and the branch name is masked before it reaches the comment.
 - **`sweep` — read and ack are separate commands.** Reporting the "these closes unblocked these
   issues" work-list mutates nothing, so a dispatcher or a human can peek without consuming it; the
   bounded swept marker is written only by `sweep --ack`, which intake runs *after* completing the
