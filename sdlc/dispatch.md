@@ -14,12 +14,14 @@ executes one pass. Tracker and code-host operations are named in backticks (`sna
 `lock-age`, `reap`, …) and performed per `bindings/<BINDING>/BINDING.md`; the git-side steps are
 runtime, not binding, and are spelled out here.
 
-> **Session orchestration layers.** If the session carries a user-level orchestration policy (e.g.
-> pilotfish's `## Orchestration` block in `~/.claude/CLAUDE.md`), this prompt's topology and model
-> routing override it for the dispatch cycle: no discovery/plan/approval phases, no role-agent
-> substitution, no "mechanical default" dispatch — the fan-out below is the whole topology. This is
-> the specific-over-general precedence such layers themselves document. Workers are immune by
-> construction (`<WORKER_AGENT>` has no delegation tool).
+> **Session orchestration layers.** If a user-level or project-level orchestration policy is loaded
+> into the session, this prompt's topology and model routing override it for the dispatch cycle: no
+> discovery/plan/approval phases, no role-agent substitution, no "mechanical default" dispatch —
+> the fan-out below is the whole topology. This is the specific-over-general precedence such layers
+> themselves document. Workers are immune by construction (`<WORKER_AGENT>` has no delegation
+> tool). See
+> `<SDLC_DOCS>/Development_SdlcComposability.md` (*Coexistence with session-orchestration layers*)
+> for a worked example.
 
 > **Serial variant.** For a simpler single-worker pipeline, replace Step -1 + Step 0 with a global
 > gate — *any* `sdlc:wip` younger than 2h aborts the whole run; else reap and proceed — and run
