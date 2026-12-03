@@ -299,8 +299,9 @@ them mid-session; they take effect only at process start.
 - `OTEL_METRICS_EXPORTER` and `OTEL_LOGS_EXPORTER` — e.g. `otlp`. Per-lane figures need the logs
   exporter (events); metrics alone cannot split by lane.
 - `OTEL_EXPORTER_OTLP_PROTOCOL`, `OTEL_EXPORTER_OTLP_ENDPOINT` — your collector.
-- `OTEL_EXPORTER_OTLP_HEADERS` — auth headers. Keep them in the machine environment, never in
-  `PROFILE.md`, a doc or the digest.
+- `OTEL_EXPORTER_OTLP_HEADERS` — auth headers. Keep them in the machine environment or an
+  uncommitted user-level or local settings file, never in `PROFILE.md`, a doc, the digest or a
+  checked-in settings file.
 - `OTEL_RESOURCE_ATTRIBUTES` — one static tag, e.g. `sdlc.project=acme`, so a shared collector
   can filter the pipeline's sessions. Comma-separated `key=value`; no spaces, commas or quotes in
   values.
