@@ -117,7 +117,7 @@ CLAIM-ordered eligibility (with a `(hold N, needs-human N, wip N, untrusted N, b
 ineligibility breakdown when a lane's depth exceeds its eligible count — so a snapshot bug is
 distinguishable from expected ineligibility), a `blocked (open blockers): #c ← #a, #b` line
 naming each blocked item's open blockers, the Step 0b enrolment list (gh-issue: `enrol (no stage
-label): #a, #b (left alone: hold N, untrusted N)`), and the ≠1-stage-marker list.
+label): #a, #b (left alone: hold N, untrusted N, shipped N)`), and the ≠1-stage-marker list.
 
 **Author trust gates eligibility too.** An issue whose author the binding does not trust is
 ineligible in every lane unless a human vouched for it (gh-issue: the `sdlc:vouched` label; the
@@ -258,12 +258,16 @@ issue where the count ≠ 1:
   snapshot lists (gh-issue: the `enrol (no stage label): …` line), `stage-repair <issue>` sets
   `stage:intake` so the item enters the pipeline at the front, and record it for the digest.
   Intake is the safe re-entry — it re-routes (or reconciles already-shipped work) from there. A
-  candidate is trusted or vouched and not on `sdlc:hold`. An untrusted, unvouched issue with no
-  stage marker is left alone: it is not an integrity fault, and only a human vouches for it. A
-  held one gains nothing from enrolment and is skipped. Verify-before-write: `stage-repair`
+  candidate is trusted or vouched, not on `sdlc:hold` and not `sdlc:shipped`. An untrusted,
+  unvouched issue with no stage marker is left alone: it is not an integrity fault, and only a
+  human vouches for it. A held one gains nothing from enrolment and is skipped. A shipped one
+  (ship's terminal ADVANCE set `sdlc:shipped`; its PR awaits the human merge) is not an escapee
+  and is skipped; a human who wants it reworked removes `sdlc:shipped` or adds a stage marker,
+  never you. A closed issue keeps the marker, so one reopened later (a revert) is skipped too
+  until a human removes `sdlc:shipped` to re-enrol it. Verify-before-write: `stage-repair`
   re-reads the issue's markers and author trust immediately before the edit and refuses an
-  untrusted, unvouched or held issue (record the refusal; never work around it); another
-  dispatch run may have repaired it already (then it skips — record that).
+  untrusted, unvouched, held or shipped issue (record the refusal; never work around it);
+  another dispatch run may have repaired it already (then it skips — record that).
 - **Two or more `stage:*` markers → park, don't guess:** the correct stage depends on branch/PR
   state a snapshot can't adjudicate. `park` it (`sdlc:needs-human`, stage markers untouched,
   comment `sdlc-dispatch: multiple stage:* markers (<list>) — pipeline can't pick one; parked for
@@ -380,10 +384,10 @@ the human throttle):
    **Every cap `park` is verify-before-write:** re-read the issue's live markers immediately
    before writing, and write nothing (record the reason) when the issue is already
    `sdlc:needs-human` (the worker PARKed, or another run parked it), is closed, is open with no
-   `stage:*` marker (ship's terminal ADVANCE — Step 0b would enrol a parked stage-less issue
-   into intake; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a different
-   run-id (another worker — this run's next lane or another run — claimed it after ours
-   emitted; that pass is judged on its own — record `claimed by <run-id> — not parked`).
+   `stage:*` marker (ship's terminal ADVANCE — `sdlc:needs-human` on a stage-less issue is a
+   Step 0b integrity fault; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a
+   different run-id (another worker — this run's next lane or another run — claimed it after
+   ours emitted; that pass is judged on its own — record `claimed by <run-id> — not parked`).
    - **Pass token cap — judged after the pass, never during it.** A worker cannot see its own
      spend and you cannot interrupt one on spend, so this cap cannot stop a pass mid-run. Each
      time a worker completes (resumes included), before its step-4 self-heal, compare its token
@@ -449,8 +453,8 @@ Finish with:
 - Git + worktree maintenance: `<DEFAULT_BRANCH>` updated, artifact rebuilt/kept, branches
   pruned/left (with reasons), worktrees removed/left, conflicted PRs flagged (and any stage
   swaps), skipped ops, open-PR state.
-- Stage-marker integrity: 0-marker issues enrolled to intake (ids; untrusted and held ones left
-  alone, by count), multi-stage issues parked (ids + marker lists), or `stage markers: all
+- Stage-marker integrity: 0-marker issues enrolled to intake (ids; untrusted, held and shipped
+  ones left alone, by count), multi-stage issues parked (ids + marker lists), or `stage markers: all
   clean`.
 - One line per lane, derived from each worker's JSON result block (issue, outcome, next_stage —
   note any worker whose block was missing/malformed and required prose fallback, and any self-heal

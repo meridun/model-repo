@@ -133,8 +133,12 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
     result: the lesson commit, "lessons: none (no bounce/park)", or "lessons: skipped (unbound)".
 
 ### 3. EMIT exactly one outcome
-- **ADVANCE (terminal)** — docs fanned out and the PR is open. Remove `stage:ship` and `sdlc:wip`.
-  Comment the ship summary + PR link. The **PR merge is the terminal event** (human-gated, like the
+- **ADVANCE (terminal)** — docs fanned out and the PR is open. Add `sdlc:shipped` first, then
+  remove `stage:ship` and `sdlc:wip`, so dispatch does not re-enrol the stage-less issue at
+  intake while the PR awaits merge (the binding's `emit` does both; if it refuses because the
+  marker cannot be added, as when the label is missing, nothing was written: PARK for a human).
+  Comment the ship summary + PR link.
+  The **PR merge is the terminal event** (human-gated, like the
   queued throttle): on merge, `Closes #` auto-closes the issue, the dispatcher's eligibility gate unblocks dependents from the edges next cycle, and intake's **close sweep** posts the
   "blocker landed" bookkeeping on a later pass. Ship does **not** force-close before merge — the code isn't on
   `<DEFAULT_BRANCH>` yet, so closing early would lie.

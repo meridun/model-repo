@@ -38,7 +38,7 @@
  *                                     --issue filters eligible/blocked to one issue + prints a `focus #N:` verdict
  *   sdlc stage-repair <issue>         Step 0b: add stage:intake to a zero-stage issue,
  *                                     verify-before-write; refuses an untrusted unvouched
- *                                     issue or one on sdlc:hold
+ *                                     issue or one on sdlc:hold or sdlc:shipped
  *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
  *   sdlc git-maint                    fetch, ff default branch, prune ancestry/squash-merged branches, PR state
  *   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json
@@ -106,6 +106,13 @@ export const issueWorktreePath = (mainRoot, issue) =>
   path.join(worktreeRootFor(mainRoot), String(issue));
 
 export const WIP_LABEL = 'sdlc:wip';
+
+/**
+ * Shipped, awaiting merge (#61): ship's terminal ADVANCE adds it as it drops
+ * `stage:ship`, so Step 0b enrolment leaves the stage-less issue alone. A stage
+ * label always wins over it; every CLI transition that adds a stage drops it.
+ */
+export const SHIPPED_LABEL = 'sdlc:shipped';
 
 /**
  * Ordered pipeline stages. Design is a standard phase of the spec; folding it
@@ -226,7 +233,7 @@ export function currentStage(labelNames) {
 
 /**
  * Compute the label edit for an advance/bounce. Returns the labels to remove
- * (current stage + sdlc:wip if present) and add (target stage), or throws an
+ * (current stage + sdlc:wip and sdlc:shipped if present) and add (target stage), or throws an
  * SdlcError describing the illegal transition. Pure — no I/O.
  */
 export function planAdvance(labelNames, toStage) {
@@ -251,6 +258,10 @@ export function planAdvance(labelNames, toStage) {
   const removeLabels = [`stage:${from}`];
   if ((labelNames ?? []).includes(WIP_LABEL)) {
     removeLabels.push(WIP_LABEL);
+  }
+  // A human rewound a shipped issue by adding a stage label: drop the leftover.
+  if ((labelNames ?? []).includes(SHIPPED_LABEL)) {
+    removeLabels.push(SHIPPED_LABEL);
   }
   return { from, to: toStage, removeLabels, addLabels: [`stage:${toStage}`] };
 }
@@ -440,7 +451,7 @@ export const EMIT_OUTCOMES = ['ADVANCE', 'BOUNCE', 'PARK', 'CONTINUE', 'CLOSE'];
  * Compute the label edit (and whether to close) for a worker's EMIT. Pure.
  *
  *   ADVANCE/BOUNCE --to <stage>  planAdvance label math (stage swap + wip drop)
- *   ADVANCE from ship (no --to)  terminal: remove stage:ship + wip, add nothing
+ *   ADVANCE from ship (no --to)  terminal: remove stage:ship + wip, add sdlc:shipped
  *   PARK                          drop wip, add sdlc:needs-human
  *   CONTINUE                      drop wip only (build's not-a-lane-change outcome)
  *   CLOSE                         drop wip, close the issue (intake dup/incoherent)
@@ -457,8 +468,13 @@ export function planEmit(labelNames, outcome, toStage) {
   if (outcome === 'ADVANCE' || outcome === 'BOUNCE') {
     if (!toStage) {
       if (outcome === 'ADVANCE' && currentStage(labels) === 'ship') {
-        // Terminal ADVANCE: PR is open; the merge closes the issue.
-        return { removeLabels: ['stage:ship', ...wipRemove], addLabels: [], close: false };
+        // Terminal ADVANCE: PR is open; the merge closes the issue. The shipped
+        // marker keeps Step 0b from enrolling it at intake meanwhile (#61).
+        return {
+          removeLabels: ['stage:ship', ...wipRemove],
+          addLabels: [SHIPPED_LABEL],
+          close: false,
+        };
       }
       throw new SdlcError(`${outcome} requires a target stage: sdlc emit <issue> <run-id> ${outcome} --to <stage>`, {
         next: 're-run with --to <stage>.',
@@ -597,10 +613,11 @@ export function openBlockers(blockedBy) {
  * per-issue open-blocker lists behind that bucket (`[{ number, blockers }]`).
  *
  * `enrol` is dispatch Step 0b's work-list: open issues with zero stage labels
- * that `stage-repair` may route to `stage:intake` — trusted, and not on
- * `sdlc:hold`. `enrolSkipped` counts the zero-stage issues left alone
- * (`{ hold, untrusted }`); an untrusted zero-stage issue is not an integrity
- * fault.
+ * that `stage-repair` may route to `stage:intake` — trusted, not on
+ * `sdlc:hold` and not `sdlc:shipped`. `enrolSkipped` counts the zero-stage
+ * issues left alone (`{ hold, untrusted, shipped }`, in that precedence); an
+ * untrusted zero-stage issue is not an integrity fault. `sdlc:shipped` beside a
+ * stage label changes nothing: the stage label wins.
  *
  * The blocked gate is re-evaluated from live edge state on every snapshot —
  * no sweep, window, or ack is involved — so a blocker closed by its PR merging
@@ -629,19 +646,21 @@ export function computeLanes(issues) {
 
   const integrity = [];
   const enrol = [];
-  const enrolSkipped = { hold: 0, untrusted: 0 };
+  const enrolSkipped = { hold: 0, untrusted: 0, shipped: 0 };
   for (const issue of norm) {
     const stages = stagesOf(issue.labels);
     if (stages.length === 0) {
       // Step 0b work-list. Hold first: enrolling a held issue gains nothing.
+      // Then untrusted, then shipped (awaiting PR merge, #61); each counted once.
       if (issue.labels.includes('sdlc:hold')) enrolSkipped.hold += 1;
       else if (!issue.trusted) enrolSkipped.untrusted += 1;
+      else if (issue.labels.includes(SHIPPED_LABEL)) enrolSkipped.shipped += 1;
       else enrol.push(issue.number);
     }
     // Multiple stage labels are always corrupt. Zero is only corrupt when the
     // issue still carries a machine flag (wip/needs-human) — a stage-less open
-    // issue is otherwise a legitimate state: post-ship awaiting PR merge, or
-    // simply not (yet) in the pipeline.
+    // issue is otherwise a legitimate state: post-ship awaiting PR merge
+    // (`sdlc:shipped`), or simply not (yet) in the pipeline.
     const zeroButFlagged =
       stages.length === 0 &&
       (issue.labels.includes(WIP_LABEL) || issue.labels.includes('sdlc:needs-human'));
@@ -793,12 +812,12 @@ export function laneIneligibilityBreakdown(lane) {
  * Dispatch Step 0b's work-list line, from `computeLanes`'s `enrol` and
  * `enrolSkipped`: the zero-stage issues `stage-repair` may route to
  * `stage:intake`, plus how many were left alone and why. Pure. e.g.
- * `enrol (no stage label): #33, #40 (left alone: hold 2, untrusted 1)`;
- * `enrol (no stage label): —` when there is nothing to do.
+ * `enrol (no stage label): #33, #40 (left alone: hold 2, untrusted 1, shipped 3)`;
+ * `enrol (no stage label): —` when there is nothing to do. Zero counts are omitted.
  */
 export function formatEnrolLine({ enrol = [], enrolSkipped = {} } = {}) {
   const list = enrol.length ? enrol.map((n) => `#${n}`).join(', ') : '—';
-  const parts = ['hold', 'untrusted']
+  const parts = ['hold', 'untrusted', 'shipped']
     .filter((k) => (enrolSkipped[k] ?? 0) > 0)
     .map((k) => `${k} ${enrolSkipped[k]}`);
   const skipped = parts.length ? ` (left alone: ${parts.join(', ')})` : '';
@@ -2009,17 +2028,36 @@ function cmdEmit(args, { gh, log }) {
   const labels = fetchLabelNames(gh, issue);
   const plan = planEmit(labels, outcome, toStage);
 
-  // Marker comment first: it is the completion record claim --verify keys off.
-  // If the label edit below then fails, heal reports STALLED but no later
-  // claimer can falsely lose to this (now settled) claim.
+  // The marker comment precedes the label edit that releases the lock: it is
+  // the completion record claim --verify keys off. If that edit then fails,
+  // heal reports STALLED but no later claimer can falsely lose to this (now
+  // settled) claim.
   const body = bodyFile ? fs.readFileSync(bodyFile, 'utf8') : (bodyText ?? '');
   const marker = `sdlc:emit ${runId} ${outcome}${toStage ? ` → stage:${toStage}` : ''}`;
+
+  // Ship's terminal ADVANCE (#61): add sdlc:shipped on its own, before anything
+  // else, so a missing label refuses the emit with nothing written (the claim
+  // stays live and the emit can be rerun). Never a stage-less, unmarked issue.
+  const preAdd = plan.addLabels.filter((l) => l === SHIPPED_LABEL);
+  if (preAdd.length) {
+    try {
+      gh(['issue', 'edit', issue, '--add-label', SHIPPED_LABEL]);
+    } catch (err) {
+      const why = String(err.message).split('\n')[0];
+      throw new SdlcError(`emit refused: could not add ${SHIPPED_LABEL} to #${issue} (${why})`, {
+        next: `the ${SHIPPED_LABEL} label is probably missing: create it with its \`gh label `
+          + 'create` line in sdlc/bindings/gh-issue/labels.md, then rerun this emit unchanged '
+          + '(nothing was written); a worker that cannot do that PARKs for a human.',
+      });
+    }
+  }
   gh(['issue', 'comment', issue, '--body', body ? `${marker}\n\n${body}` : marker]);
 
-  if (plan.removeLabels.length || plan.addLabels.length) {
+  const addLater = plan.addLabels.filter((l) => !preAdd.includes(l));
+  if (plan.removeLabels.length || addLater.length) {
     const editArgs = ['issue', 'edit', issue];
     for (const label of plan.removeLabels) editArgs.push('--remove-label', label);
-    for (const label of plan.addLabels) editArgs.push('--add-label', label);
+    for (const label of addLater) editArgs.push('--add-label', label);
     gh(editArgs);
   }
   if (plan.close) {
@@ -2056,7 +2094,8 @@ function cmdAdvance(args, { gh, log }) {
  * `sdlc stage-repair <issue>`: dispatch Step 0b's zero-stage repair — add
  * `stage:intake`, verify-before-write against live labels and author trust.
  * Refuses (SdlcError) an issue whose author is untrusted and that is not
- * `sdlc:vouched` (#17), one on `sdlc:hold`, a closed issue or a pull request,
+ * `sdlc:vouched` (#17), one on `sdlc:hold`, one carrying `sdlc:shipped` (#61),
+ * a closed issue or a pull request,
  * and an issue with two or more stage labels (that is a park, not a repair).
  * An issue that already carries exactly one stage label was repaired by
  * another run since the snapshot: a logged no-op, exit 0.
@@ -2086,6 +2125,13 @@ function cmdStageRepair(args, { gh, log }) {
   if (info.labels.includes('sdlc:hold')) {
     throw new SdlcError(`stage-repair refused: #${issue} is on sdlc:hold`, {
       next: 'leave it alone: a held issue is not enrolled.',
+    });
+  }
+  if (info.labels.includes(SHIPPED_LABEL)) {
+    const why = `carries ${SHIPPED_LABEL} (awaiting merge)`;
+    throw new SdlcError(`stage-repair refused: #${issue} ${why}`, {
+      next: `leave it alone: a shipped issue is not enrolled; a human removes ${SHIPPED_LABEL} `
+        + 'if the PR needs rework or was closed unmerged.',
     });
   }
   gh(['issue', 'edit', issue, '--add-label', 'stage:intake']);
@@ -3477,7 +3523,7 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc maint-lock    <run-id>       acquire the per-machine maintenance lock (exit 1 = held: skip Step 0a, never abort)
   sdlc maint-release <run-id>       release the maintenance lock (idempotent)
   sdlc lanes    [--issue <N>]       per-lane depth + eligibility + stage-label integrity; --issue filters eligibility to <N> + prints a focus verdict
-  sdlc stage-repair <issue>         Step 0b: zero-stage issue gets stage:intake (refuses untrusted)
+  sdlc stage-repair <issue>         Step 0b: add stage:intake; refuses untrusted, held, shipped
   sdlc heal     [<lane>] [<issue>]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
   sdlc git-maint                    fetch, ff ${DEFAULT_BRANCH}, prune merged branches, PR state
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)

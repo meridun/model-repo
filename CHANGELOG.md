@@ -32,6 +32,13 @@ convention are in
   happens only when the dispatcher is next awake, so the stop can come late, or never on a host
   with no timed wait. A per-cycle token cap
   stops the cycle spawning workers. The digest reports each cap, or `unbound`, and every trip.
+- Shipped issues stay out of intake (#61). Ship's terminal ADVANCE now adds a new `sdlc:shipped`
+  label before it removes `stage:ship`; if the label is missing the emit refuses before writing
+  anything. Dispatch Step 0b no longer enrols such an issue at intake while its PR awaits
+  merge, and `stage-repair` refuses it. A stage label beside `sdlc:shipped` wins, and the CLI's
+  stage-adding transitions drop the leftover label. A stale label is cleared by a human: if a
+  shipped PR is closed unmerged or needs rework, or a closed issue is reopened, remove
+  `sdlc:shipped` (the next cycle enrols the issue at intake) or add a stage label by hand.
 
 ### Porting notes
 
@@ -46,6 +53,9 @@ convention are in
   dispatch Step 0b enrols only trusted or vouched zero-stage issues and skips held ones.
   `dispatch.md` gains per-lane step 5, *Budget caps*, a cap block in the digest, and a skipped
   resume when a cap forbids it; `focus.md` stops on a tripped cap (#18). Workers are unchanged.
+  Shipped marker (#61): ship's terminal ADVANCE also adds `sdlc:shipped`; Step 0b skips a
+  stage-less issue that carries it; the core README and the bindings contract name the marker
+  for collapsed-tail bindings.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -68,6 +78,12 @@ convention are in
   layout"). The exported `worktreeName` is replaced by `worktreeRootFor`, `issueWorktreePath`,
   `matchIssueWorktree` and `resolveMainCheckout`; `parseWorktrees` takes the main checkout path
   instead of the repo name. Budget caps (#18): none — the dispatcher applies them in prose.
+  Shipped marker (#61): `emit` ADVANCE from `stage:ship` first adds `sdlc:shipped` in its own
+  edit, before the marker comment and the removes, and refuses with nothing else written when
+  that add fails (`emit refused: could not add sdlc:shipped to #<n> (…)`); `advance` and a
+  non-terminal `emit` ADVANCE or BOUNCE drop it; `stage-repair` refuses an issue carrying it
+  (`stage-repair refused: #<n> carries sdlc:shipped (awaiting merge)`); the `enrol` line gains a
+  `shipped N` count; `computeLanes`'s `enrolSkipped` gains `shipped`; new export `SHIPPED_LABEL`.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -81,6 +97,17 @@ convention are in
   whose main checkout uses a separate git dir, is a submodule or is bare can no longer use
   `sdlc worktree` or `sdlc worktree-sweep`; both refuse with "unsupported layout". Budget caps
   (#18): not breaking; a profile that binds none of the three keys behaves as before.
+  **Shipped marker (#61): create the `sdlc:shipped` label before running the new CLI** (the
+  `labels.md` script, or `gh label create "sdlc:shipped" --color 8250df --description "Shipped:
+  PR open, awaiting merge — not re-enrolled"`). Without it ship's terminal `emit` refuses before
+  writing anything: no marker comment, and `stage:ship` and `sdlc:wip` stay. The ship lane then
+  PARKs for a human (or, if the worker does not, heal reports the pass stalled). Create the
+  label, then resolve it as any ship PARK. Issues shipped before the upgrade lack the
+  label: add `sdlc:shipped` by hand to any that are open, stage-less and awaiting their PR's
+  merge, or the next cycle enrols them at intake as before. A closed issue keeps
+  `sdlc:shipped`; if it is reopened (a revert), it is not enrolled until a human removes the
+  label. A non-gh-issue binding with a collapsed tail adds the marker to its substrate and its
+  terminal emit.
 
 ## v0.1.0
 

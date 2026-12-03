@@ -42,18 +42,21 @@ ritual). The contract every binding must fill is [`bindings/README.md`](bindings
 ## The pipeline
 
 `stage:intake` → `stage:design` → `stage:queued` → `stage:build` → `stage:verify` →
-`stage:audit` → `stage:ship` → *(PR merged, closed)* — the canonical spine's collapsed-tail form
-(see `<SDLC_DOCS>/Development_SdlcComposability.md`: ship opens the PR, the human merge **is**
-the `ready` gate, and `shipping → complete` collapse into merge-and-close). A binding with an
-explicit tail (`ready → shipping → complete`) declares it in its `BINDING.md`; the lane prompts
-are unchanged.
+`stage:audit` → `stage:ship` → *(`sdlc:shipped`, PR merged, closed)* — the canonical spine's
+collapsed-tail form (see `<SDLC_DOCS>/Development_SdlcComposability.md`: ship opens the PR, the
+human merge **is** the `ready` gate, and `shipping → complete` collapse into merge-and-close). A
+binding with an explicit tail (`ready → shipping → complete`) declares it in its `BINDING.md`;
+the lane prompts are unchanged.
 
 `stage:<name>` is the **stage marker** — canonical vocabulary in every binding (a label, a tag, a
 field: the binding decides the substrate, never the name). Likewise the three **control markers**:
 `sdlc:wip` (the machine-owned per-issue lock, volatile), `sdlc:needs-human` (parked — a worker
 needs a human decision; automation never advances it), `sdlc:hold` (human keep-off; no worker
-touches it). The binding also defines a **priority order** (`priority:critical` › `priority:medium`
-› `priority:future` on GitHub; a field elsewhere).
+touches it). A collapsed-tail binding adds the **shipped marker** `sdlc:shipped`: ship's terminal
+ADVANCE sets it as it removes the stage marker, so an issue whose PR awaits merge is not mistaken
+for a triage escapee and re-enrolled at intake (`dispatch.md` Step 0b). A stage marker always
+wins over it. The binding also defines a **priority order** (`priority:critical` ›
+`priority:medium` › `priority:future` on GitHub; a field elsewhere).
 
 `stage:design` is a **standard phase**: every triaged item passes through it for a reviewed
 implementation plan (the spec track; a spec-lite for small items). Its UX/storyboard track is an
@@ -222,7 +225,8 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    stage markers or hand-post an outcome when the binding's core is present: a prose-only outcome
    leaves your claim looking live forever, and every later worker on that issue falsely loses the
    race to your ghost (the phantom-lock bug). CLI-less forks perform the same three steps by hand,
-   marker line first.
+   marker line first — except that ship's terminal ADVANCE first adds the shipped marker on its
+   own and stops, with nothing else written, if that fails.
 
    Leave the worktree in place (dispatcher maintenance prunes worktrees for merged/dead branches,
    and build's CONTINUE resumption depends on reaped issues keeping theirs).
@@ -336,7 +340,7 @@ literal prefix `[NEEDS CLARIFICATION:` **in plain prose**, not a judgment each l
 | [`lanes/build.md`](lanes/build.md) | `stage:build` → `stage:verify` | baseline check, then execute the reviewed plan → red-first tests + implementation |
 | [`lanes/verify.md`](lanes/verify.md) | `stage:verify` → `stage:audit` | full suite + real-run smoke + red-green ledger check |
 | [`lanes/audit.md`](lanes/audit.md) | `stage:audit` → `stage:ship` | read-only security/invariant review of the diff |
-| [`lanes/ship.md`](lanes/ship.md) | `stage:ship` → *(closed on merge)* | evidence-at-HEAD gate + docs fan-out + open PR with proof of work |
+| [`lanes/ship.md`](lanes/ship.md) | `stage:ship` → `sdlc:shipped` *(closed on merge)* | evidence-at-HEAD gate + docs fan-out + open PR with proof of work |
 | [`tools/check-lint-baseline.mjs`](tools/check-lint-baseline.mjs) | — | tracker-neutral lint ratchet (optional `<LINT_CMD>` binding) |
 
 `intake` additionally runs a **close sweep** every pass (its step 0): post-close bookkeeping for
