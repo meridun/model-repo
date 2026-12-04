@@ -156,8 +156,11 @@ the sweep lists nothing, removes nothing and says why. One exception git itself 
 a *linked worktree* of a separate git dir named `.git`, git names that dir's parent as the main
 worktree, so the CLI follows it — `worktree` creates under that wrong root and the sweep matches
 nothing, removing nothing outside `<root>/<N>`.
-`sdlc worktree <N>` takes only a canonical issue number (positive, no leading zeros) and creates
-`<WORKTREE_ROOT>/<N>`; `sdlc worktree-sweep` considers a worktree only when its resolved path is
+`sdlc worktree <N> <branch>` takes only a canonical issue number (positive, no leading zeros) and
+a branch named `<type>/<N>-<slug>` for that `<N>`, and creates `<WORKTREE_ROOT>/<N>` on it
+(reusing the local branch if it exists, else cutting it off `origin/<DEFAULT_BRANCH>`). A missing
+or non-conforming branch is refused before any fetch or `worktree add`; there is no default
+branch. `sdlc worktree-sweep` considers a worktree only when its resolved path is
 exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
 checkout), compared case-insensitively on Windows and exactly elsewhere.
 
@@ -213,8 +216,9 @@ with its owner; `sdlc release <issue> <run-id>` then frees the dispatcher's own 
 capped worker's lock at any age (self-heal and the pass caps). `sdlc digest` prints depths,
 parked/hold lists, and the arrivals/departures delta vs the last cycle.
 `sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
-worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue worktree at
-`<WORKTREE_ROOT>/<issue>` and junctions its `node_modules` to the main checkout's install.
+worker's trust-filtered view of an issue. `sdlc worktree <issue> <type>/<issue>-<slug>` adds the
+issue worktree at `<WORKTREE_ROOT>/<issue>` on that branch (a missing or non-conforming branch is
+refused before any git call) and junctions its `node_modules` to the main checkout's install.
 `sdlc mint`, `maint-lock`, `maint-release` bind the runtime-side machine lock
 (`dispatch.md` Step -1).
 

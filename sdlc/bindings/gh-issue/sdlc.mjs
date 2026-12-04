@@ -21,7 +21,8 @@
  *   sdlc context <issue>              branch + status + issue labels/state + open PRs for branch
  *   sdlc thread  <issue>              issue text + comments, each with its author's trust;
  *                                     text by untrusted authors withheld (#17)
- *   sdlc worktree <issue> [<branch>]  add the issue's git worktree at ../<repo>-wt/<issue>
+ *   sdlc worktree <issue> <branch>    add the issue's git worktree at ../<repo>-wt/<issue> on
+ *                                     <branch> = <type>/<issue>-<slug> (required; else refused, #83)
  *                                     (junctions its node_modules to the main checkout's install)
  *   sdlc comment <issue> <file>       post a body-file comment (plumbing only)
  *   sdlc dup-check "<keywords>"       rank open-issue dup candidates (exit 2 if any); judgment stays with the caller
@@ -2493,6 +2494,21 @@ function fetchLockComments(gh, issue) {
 }
 
 /**
+ * True only for a branch named `<type>/<issue>-<slug>` (#83): `<type>` and
+ * `<slug>` each start with an ASCII letter or digit, then `[A-Za-z0-9._-]*`;
+ * exactly one `/`, no whitespace, `<issue>` = `Number(issue)` exactly.
+ * Anchored, so `feat/830-x` is not #83's and an option-shaped value (`-b…`)
+ * never matches. Non-string `name` → false. Pure.
+ */
+export function isIssueBranch(name, issue) {
+  if (typeof name !== 'string') return false;
+  const n = Number(issue);
+  if (!Number.isSafeInteger(n) || n < 1) return false;
+  const part = '[A-Za-z0-9][A-Za-z0-9._-]*';
+  return new RegExp(`^${part}/${n}-${part}$`).test(name);
+}
+
+/**
  * The remote head of issue `<issue>`'s branch, for a CONTINUE's `sdlc:head`
  * line (#26): the one remote branch named `<type>/<issue>-<slug>` (design's
  * `docs/<issue>-design` excluded) with a 40-hex sha. Zero or several matches,
@@ -2504,10 +2520,9 @@ function fetchBranchHead(gh, issue) {
       'api', 'repos/{owner}/{repo}/branches', '--paginate',
       '--jq', '.[] | [.name, .commit.sha] | @tsv',
     ]);
-    const nameRe = new RegExp(`^[A-Za-z0-9._-]+/${Number(issue)}-[^/]+$`);
     const hits = String(out ?? '').split(/\r?\n/)
       .map((line) => line.split('\t'))
-      .filter(([name]) => nameRe.test(name ?? '') && name !== `docs/${Number(issue)}-design`);
+      .filter(([name]) => isIssueBranch(name, issue) && name !== `docs/${Number(issue)}-design`);
     if (hits.length !== 1) return null;
     const sha = (hits[0][1] ?? '').trim();
     return FULL_SHA.test(sha) ? sha : null;
@@ -3073,7 +3088,21 @@ function cmdWorktree(args, { git, log }) {
       `worktree: issue number must be a positive integer without leading zeros, got "${args[0]}"`,
     );
   }
-  const branch = args[1] ?? `feat/${issue}`;
+  // No default branch (#83): the CLI cannot know a slug, and a branch off the
+  // `<type>/<N>-<slug>` convention is invisible to everything keyed on it.
+  // Both refusals come before any git call.
+  const form = `<type>/${issue}-<slug>`;
+  const next = `rerun as \`sdlc worktree ${issue} ${form}\`, e.g. fix/${issue}-short-name`;
+  const branch = args[1];
+  if (branch === undefined || branch === '') {
+    throw new SdlcError(`worktree: a branch is required (sdlc worktree ${issue} ${form})`, { next });
+  }
+  if (!isIssueBranch(branch, issue)) {
+    throw new SdlcError(
+      `worktree: branch "${oneLine(branch)}" does not match ${form} for #${issue}`,
+      { next },
+    );
+  }
   // The MAIN checkout, not `root`: run from an issue worktree, `root` is
   // `<repo>-wt/<N>` and would derive a different WORKTREE_ROOT.
   const main = resolveMainCheckout(git);
@@ -4728,7 +4757,8 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc advance  <issue> <to-stage>  validate + swap stage label, drop ${WIP_LABEL} (dispatcher-side swaps; workers use emit)
   sdlc context  <issue>             branch + status + issue labels/state + PRs
   sdlc thread   <issue>             issue text + comments with author trust; untrusted text withheld
-  sdlc worktree <issue> [<branch>]  add a git worktree for the branch at ../<repo>-wt/<issue>
+  sdlc worktree <issue> <branch>    add a git worktree for the branch at ../<repo>-wt/<issue>;
+                                    <branch> must be <type>/<issue>-<slug> (missing or other → refused)
   sdlc comment  <issue> <file>      post a body-file comment (plumbing)
   sdlc dup-check "<keywords>" [--limit N] [--exclude <issue>]  rank open-issue dup candidates; exit 2 if any found, 0 if clean
   sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as stage:intake issues (cap ${DISCOVERY_CAP} per pass; dry run unless --apply)

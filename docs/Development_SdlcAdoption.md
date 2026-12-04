@@ -126,7 +126,8 @@ the constants at its top — `DEFAULT_BRANCH`, `PROD_BRANCH`, and the worktree r
 the progress-stall thresholds if their defaults don't suit (§10, *Progress-stall check*) —
 and set `SDLC_CLI` in the profile. The CLI derives `<WORKTREE_ROOT>` from the main checkout as
 its sibling `<repo>-wt` (`<repo>` is the main checkout's directory name), so bind
-`WORKTREE_ROOT` to `../<repo>-wt`: `sdlc worktree <N>` creates `../<repo>-wt/<N>`, and
+`WORKTREE_ROOT` to `../<repo>-wt`: `sdlc worktree <N> <type>/<N>-<slug>` creates
+`../<repo>-wt/<N>` on that branch (a missing or non-conforming branch is refused), and
 `sdlc worktree-sweep` only ever touches worktrees exactly there (parent is the root, last segment
 a canonical issue number: positive, no leading zeros). Both commands need an ordinary clone whose
 git common dir is `<main checkout>/.git`; they refuse separate-git-dir, submodule and bare
