@@ -25,6 +25,8 @@
  *                                     (junctions its node_modules to the main checkout's install)
  *   sdlc comment <issue> <file>       post a body-file comment (plumbing only)
  *   sdlc dup-check "<keywords>"       rank open-issue dup candidates (exit 2 if any); judgment stays with the caller
+ *   sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as stage:intake issues
+ *                                     linked to the origin (claim owner only; capped; dry run unless --apply) (#19)
  *
  * Commands (dispatcher-side; each a pure function of gh/git/fs state):
  *   sdlc gate     [--reap]            per-issue wip-lock ages from timeline events → LIVE/REAP/CLEAR;
@@ -1955,6 +1957,197 @@ export function scoreDupCandidates(query, issues, opts = {}) {
   return limit && limit > 0 ? scored.slice(0, limit) : scored;
 }
 
+// --- Discoveries (#19) ---------------------------------------------------------
+// A build, verify or audit worker that notices an unrelated defect files it as a
+// new `stage:intake` issue through `sdlc discover`, while it owns the claim and
+// before its EMIT. Nothing here touches the origin's labels, outcome or lock.
+
+/** Writes (filed issues + notes) one run-id may make per pass. Adapt here. */
+export const DISCOVERY_CAP = 3;
+/** The origin stages a discovery may be filed from. */
+export const DISCOVERY_STAGES = Object.freeze(['build', 'verify', 'audit']);
+export const DISCOVERY_TITLE_MAX = 100;
+export const DISCOVERY_BODY_MAX = 2000;
+/** First line of the record comment `discover` posts on the origin. */
+export const DISCOVERY_RECORD = /^sdlc:discovery (\S+)/;
+/** The fixed first line of a filed issue body or a note: `sdlc:discovery-key <key> from #<origin>`. */
+export const DISCOVERY_KEY_LINE = (key, origin) => `sdlc:discovery-key ${key} from #${Number(origin)}`;
+/** One write line inside a record comment. */
+const DISCOVERY_RECORD_LINE = /^- ([0-9a-f]{12}) (filed|noted|overflow)(?: #(\d+))?$/;
+const DISCOVERY_KEYS = new Set(['title', 'body', 'duplicate_of']);
+const RECORD_ACTION = { file: 'filed', note: 'noted', overflow: 'overflow' };
+
+/**
+ * Parse and validate a worker's discoveries file: a JSON array of
+ * `{ title, body, duplicate_of? }`. Returns `[{ title, body, duplicateOf }]`
+ * with title and body trimmed and `duplicateOf` a positive integer or null.
+ * Any malformed input throws `SdlcError` naming the entry index, so the caller
+ * writes nothing. Pure.
+ */
+export function parseDiscoveries(text) {
+  let data;
+  try {
+    data = JSON.parse(String(text ?? ''));
+  } catch (err) {
+    throw new SdlcError(`discover refused: entries file is not JSON (${String(err.message).split('\n')[0]}); nothing written`);
+  }
+  if (!Array.isArray(data)) {
+    throw new SdlcError('discover refused: entries file is not a JSON array; nothing written');
+  }
+  const bad = (i, why) => new SdlcError(`discover refused: entry ${i}: ${why}; nothing written`, {
+    next: 'fix the entries file (a JSON array of {"title","body","duplicate_of"?}) and re-run; nothing was written.',
+  });
+  return data.map((e, i) => {
+    if (e === null || typeof e !== 'object' || Array.isArray(e)) throw bad(i, 'not an object');
+    for (const k of Object.keys(e)) {
+      if (!DISCOVERY_KEYS.has(k)) throw bad(i, `unknown key "${oneLine(k).slice(0, 40)}"`);
+    }
+    if (typeof e.title !== 'string') throw bad(i, 'title must be a string');
+    const title = e.title.trim();
+    if (!title) throw bad(i, 'title is empty');
+    if (title.length > DISCOVERY_TITLE_MAX) throw bad(i, `title longer than ${DISCOVERY_TITLE_MAX} characters`);
+    if (LINE_BREAK.test(title) || new RegExp(CONTROL_CHARS.source).test(title)) {
+      throw bad(i, 'title contains a line break or control character');
+    }
+    if (typeof e.body !== 'string') throw bad(i, 'body must be a string');
+    const body = e.body.trim();
+    if (!body) throw bad(i, 'body is empty');
+    if (body.length > DISCOVERY_BODY_MAX) throw bad(i, `body longer than ${DISCOVERY_BODY_MAX} characters`);
+    let duplicateOf = null;
+    if (Object.hasOwn(e, 'duplicate_of')) {
+      const d = e.duplicate_of;
+      if (typeof d !== 'number' || !Number.isSafeInteger(d) || d <= 0) {
+        throw bad(i, 'duplicate_of must be a positive integer issue number');
+      }
+      duplicateOf = d;
+    }
+    return { title, body, duplicateOf };
+  });
+}
+
+/**
+ * The idempotency key of a discovery: the first 12 hex chars of SHA-256 over
+ * `<origin>\n<title lowercased, whitespace collapsed, trimmed>`. Pure.
+ */
+export function discoveryKey(origin, title) {
+  const norm = String(title ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(`${Number(origin)}\n${norm}`).digest('hex').slice(0, 12);
+}
+
+/**
+ * Read the trusted `sdlc:discovery <run-id>` record comments on an origin.
+ * Returns `{ byKey: Map<key, { issue, action, runId }>, countByRun: Map<runId, n> }`
+ * where only writes (`filed`, `noted`) count; an `overflow` line is a report,
+ * not a write, so a later pass may still file it. Untrusted comments are
+ * ignored. Pure.
+ */
+export function parseDiscoveryRecords(comments) {
+  const byKey = new Map();
+  const countByRun = new Map();
+  for (const c of (comments ?? []).filter(isTrustedComment)) {
+    const lines = String(c.body ?? '').split(/\r?\n/);
+    const head = lines[0].match(DISCOVERY_RECORD);
+    if (!head) continue;
+    const runId = head[1];
+    for (const line of lines.slice(1)) {
+      const m = line.match(DISCOVERY_RECORD_LINE);
+      if (!m || m[2] === 'overflow') continue;
+      if (!byKey.has(m[1])) byKey.set(m[1], { issue: m[3] ? Number(m[3]) : null, action: m[2], runId });
+      countByRun.set(runId, (countByRun.get(runId) ?? 0) + 1);
+    }
+  }
+  return { byKey, countByRun };
+}
+
+/**
+ * Plan one `discover` pass. Pure. Each entry gets an action:
+ *   `existing` — its key is already in a trusted origin record, or heads the
+ *                body of a trusted open issue (closes the crash window between
+ *                filing and recording); no write, no cap use;
+ *   `file` / `note` — a write (a new issue, or a comment on `duplicate_of`),
+ *                while this run-id's writes stay under `cap`;
+ *   `overflow` — past the cap; never written.
+ * Throws `SdlcError` on two entries with one key, or a `duplicate_of` that is
+ * the origin or not an open issue in `openIssues`.
+ */
+export function planDiscoveries({ origin, runId, entries, records, openIssues, cap = DISCOVERY_CAP }) {
+  const originNum = Number(origin);
+  const open = openIssues ?? [];
+  const openNums = new Set(open.map((i) => Number(i.number)));
+  const filedByHeader = new Map();
+  for (const i of open) {
+    if (!isIssueTrusted(i)) continue;
+    const first = String(i.body ?? '').split(/\r?\n/)[0];
+    const m = first.match(/^sdlc:discovery-key ([0-9a-f]{12}) from #(\d+)$/);
+    if (m && Number(m[2]) === originNum && !filedByHeader.has(m[1])) filedByHeader.set(m[1], Number(i.number));
+  }
+  let remaining = Math.max(0, cap - (records?.countByRun?.get(runId) ?? 0));
+  const seen = new Set();
+  return (entries ?? []).map((e, i) => {
+    const key = discoveryKey(originNum, e.title);
+    if (seen.has(key)) {
+      throw new SdlcError(`discover refused: entry ${i} has the same key as an earlier entry (same title); nothing written`);
+    }
+    seen.add(key);
+    if (e.duplicateOf != null && (e.duplicateOf === originNum || !openNums.has(e.duplicateOf))) {
+      throw new SdlcError(
+        `discover refused: entry ${i}: duplicate_of #${e.duplicateOf} is ${e.duplicateOf === originNum ? 'the origin' : 'not an open issue'}; nothing written`,
+      );
+    }
+    const candidates = scoreDupCandidates(`${e.title} ${e.body}`, open, { exclude: originNum, limit: 3 })
+      .map(({ number, title, score }) => ({ number, title, score }));
+    const base = { key, title: e.title, body: e.body, candidates };
+    const recorded = records?.byKey?.get(key);
+    if (recorded) return { ...base, action: 'existing', target: recorded.issue };
+    if (filedByHeader.has(key)) return { ...base, action: 'existing', target: filedByHeader.get(key) };
+    if (remaining <= 0) return { ...base, action: 'overflow', target: null };
+    remaining -= 1;
+    return e.duplicateOf != null
+      ? { ...base, action: 'note', target: e.duplicateOf }
+      : { ...base, action: 'file', target: null };
+  });
+}
+
+/** Worker text as a fenced `text` block, every line `quoteBlock`ed. Pure. */
+function fencedWorkerText(...parts) {
+  return ['```text', ...parts.flatMap((p, i) => (i ? ['|', ...quoteBlock(p)] : quoteBlock(p))), '```'];
+}
+
+/** The body of a filed discovery issue: CLI header, origin link, fenced worker text, dup-search line. Pure. */
+export function discoveryIssueBody({ origin, key, body, candidates }) {
+  const dups = (candidates ?? []).map((c) => `#${Number(c.number)} (score ${Number(c.score)})`);
+  return [
+    DISCOVERY_KEY_LINE(key, origin),
+    '',
+    `Discovered while working on #${Number(origin)}. The text below is the worker's report, quoted as data.`,
+    '',
+    ...fencedWorkerText(body),
+    '',
+    `Dup-search at filing: ${dups.length ? dups.join(', ') : 'none'}`,
+  ].join('\n');
+}
+
+/** The comment posted on a worker-judged duplicate: CLI header, origin link, fenced title and body. Pure. */
+export function discoveryNoteBody({ origin, key, title, body }) {
+  return [
+    DISCOVERY_KEY_LINE(key, origin),
+    '',
+    `A worker on #${Number(origin)} reported a finding it judged a duplicate of this issue, quoted as data.`,
+    '',
+    ...fencedWorkerText(title, body),
+  ].join('\n');
+}
+
+/** The record comment on the origin: `sdlc:discovery <run-id>`, then one `- <key> <action> [#n]` line per item. Pure. */
+export function discoveryRecordBody(runId, items) {
+  const lines = (items ?? []).map((it) => {
+    const action = RECORD_ACTION[it.action];
+    if (!action) return null;
+    return `- ${it.key} ${action}${it.target != null ? ` #${Number(it.target)}` : ''}`;
+  }).filter(Boolean);
+  return [`sdlc:discovery ${runId}`, '', ...lines].join('\n');
+}
+
 // --- I/O boundary: gh / git executors (injectable for tests) -------------------
 
 // 64 MB buffer: a GraphQL page of 100 issues with bodies can exceed Node's 1 MB
@@ -2757,6 +2950,116 @@ function cmdDupCheck(args, { gh, log }) {
   }
   log('dup-check: judge each — the CLI ranks, you decide. Exit 2 = candidates found.');
   process.exitCode = 2; // candidates found — caller must judge
+}
+
+/**
+ * `sdlc discover <origin> <run-id> <file> [--apply]` (#19): file a worker's
+ * out-of-scope findings as new `stage:intake` issues linked to the origin, or
+ * note them on a worker-judged duplicate. Dry run by default; `--apply` writes.
+ * Every refusal is checked before the first write. Writes are only `issue
+ * create` (one `--label stage:intake`), `issue comment` on a `duplicate_of`
+ * issue, and one record comment on the origin per write — never a label edit,
+ * a close, or anything touching the origin's lock or outcome.
+ */
+function cmdDiscover(args, { gh, log }) {
+  const apply = args.includes('--apply');
+  const unknown = args.filter((a) => a.startsWith('--') && a !== '--apply');
+  const usage = 'sdlc discover <issue> <run-id> <file> [--apply]';
+  if (unknown.length) throw new SdlcError(`discover: unknown flag ${oneLine(unknown[0])}: ${usage}`);
+  const positional = args.filter((a) => !a.startsWith('--'));
+  const origin = requireIssue(positional[0]);
+  const runId = positional[1];
+  const file = positional[2];
+  if (!runId || !file || positional.length > 3) throw new SdlcError(`discover requires an issue, a run-id and a file: ${usage}`);
+  if (!isValidRunId(runId)) throw new SdlcError(`discover refused: "${oneLine(runId)}" is not a valid run-id`);
+
+  // Ownership: the same live-claim rule as emit. Only the worker holding the
+  // claim, inside its pass, may file.
+  const comments = fetchLockComments(gh, origin);
+  const verdict = planClaimVerify(comments, runId, fetchClaimBoundary(gh, origin));
+  if (!verdict.won) {
+    throw new SdlcError(
+      verdict.reason === 'own claim not found'
+        ? `discover refused: no live sdlc:claim for ${runId} on #${origin} (already settled or never claimed); nothing written`
+        : `discover refused: #${origin} is owned by ${verdict.winner}, not ${runId}; nothing written`,
+      { next: 'file discoveries only while you own the claim, before your EMIT; list them in the emit body instead.' },
+    );
+  }
+  const stage = currentStage(fetchLabelNames(gh, origin));
+  if (!DISCOVERY_STAGES.includes(stage)) {
+    throw new SdlcError(
+      `discover refused: #${origin} is at stage:${stage}; discoveries are filed from ${DISCOVERY_STAGES.map((s) => `stage:${s}`).join(', ')} only; nothing written`,
+    );
+  }
+  let text;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    throw new SdlcError(`discover refused: could not read ${oneLine(file)} (${String(err.message).split('\n')[0]}); nothing written`);
+  }
+  const entries = parseDiscoveries(text);
+  if (entries.length === 0) {
+    log('discover: nothing to file');
+    return;
+  }
+  let openIssues;
+  try {
+    openIssues = fetchIssueGraph(gh, 'OPEN', { withBody: true });
+  } catch (err) {
+    throw new SdlcError(`discover refused: could not read open issues for the dup-search (${String(err.message).split('\n')[0]}); nothing written`, {
+      next: 'retry; if it persists, list the discoveries in the emit body only.',
+    });
+  }
+  const plan = planDiscoveries({ origin, runId, entries, records: parseDiscoveryRecords(comments), openIssues });
+  const byNumber = new Map(openIssues.map((i) => [Number(i.number), i]));
+  const candidateLine = (c) => {
+    const i = byNumber.get(c.number);
+    return isIssueTrusted(i)
+      ? `    candidate #${c.number} ${oneLine(c.title)} (score ${c.score})`
+      : `    candidate #${c.number} [title withheld: untrusted, not ${VOUCHED_LABEL}] (score ${c.score})`;
+  };
+
+  if (!apply) {
+    for (const p of plan) {
+      const what = {
+        file: 'would file at stage:intake',
+        note: `would note on #${p.target}`,
+        existing: `existing${p.target != null ? ` #${p.target}` : ''}`,
+        overflow: 'over cap, would not file',
+      }[p.action];
+      log(`discover: ${p.key} ${what} — ${oneLine(p.title)}`);
+      for (const c of p.candidates) log(candidateLine(c));
+    }
+    log('discover: dry run — judge each candidate (set duplicate_of for a real duplicate), then re-run with --apply.');
+    return;
+  }
+
+  const writes = plan.filter((p) => p.action === 'file' || p.action === 'note');
+  const overflow = plan.filter((p) => p.action === 'overflow');
+  const lastWrite = writes[writes.length - 1];
+  for (const p of writes) {
+    if (p.action === 'file') {
+      const out = gh([
+        'issue', 'create', '--title', p.title,
+        '--body', discoveryIssueBody({ origin, key: p.key, body: p.body, candidates: p.candidates }),
+        '--label', 'stage:intake',
+      ]);
+      const m = String(out ?? '').match(/\/issues\/(\d+)\s*$/);
+      p.target = m ? Number(m[1]) : null;
+    } else {
+      gh(['issue', 'comment', String(p.target), '--body', discoveryNoteBody({ origin, key: p.key, title: p.title, body: p.body })]);
+    }
+    gh(['issue', 'comment', origin, '--body', discoveryRecordBody(runId, p === lastWrite ? [p, ...overflow] : [p])]);
+  }
+  for (const p of plan) {
+    const what = {
+      file: `filed ${p.target != null ? `#${p.target}` : '(issue number not read)'}`,
+      note: `noted on #${p.target}`,
+      existing: `existing${p.target != null ? ` #${p.target}` : ''}`,
+      overflow: 'over cap, not filed',
+    }[p.action];
+    log(`discover: ${p.key} ${what} — ${oneLine(p.title)}`);
+  }
 }
 
 function cmdGate(args, { gh, log }) {
@@ -4188,6 +4491,7 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc worktree <issue> [<branch>]  add a git worktree for the branch at ../<repo>-wt/<issue>
   sdlc comment  <issue> <file>      post a body-file comment (plumbing)
   sdlc dup-check "<keywords>" [--limit N] [--exclude <issue>]  rank open-issue dup candidates; exit 2 if any found, 0 if clean
+  sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as stage:intake issues (cap ${DISCOVERY_CAP} per pass; dry run unless --apply)
 
   Dispatcher-side:
   sdlc gate     [--reap]            per-issue wip-lock ages (timeline-based) → LIVE/REAP/CLEAR; --reap re-verifies before writing
@@ -4223,6 +4527,7 @@ const COMMANDS = {
   worktree: cmdWorktree,
   comment: cmdComment,
   'dup-check': cmdDupCheck,
+  discover: cmdDiscover,
   gate: cmdGate,
   release: cmdRelease,
   mint: cmdMint,

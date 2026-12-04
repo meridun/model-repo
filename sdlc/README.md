@@ -200,6 +200,16 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      (`git rev-parse --abbrev-ref HEAD`) and restore exactly it before EMIT — never `<PROD_BRANCH>`
      (release, off-limits) and never a guessed default. Never stash, discard, or overwrite
      uncommitted files you didn't create (human WIP); if they genuinely block the work, PARK.
+   - **Discoveries (build, verify, audit).** An unrelated defect you notice is neither fixed in
+     this change nor dropped. While you still own the claim, before EMIT, file it with `discover`:
+     write the entries (title, a one-paragraph body naming the evidence — path, command,
+     observation — and an optional `duplicate_of`), run it once without applying to see the
+     dup-search candidates, set `duplicate_of` for a real duplicate, then apply. Each entry
+     becomes a new `stage:intake` issue linked to this one, or a note on the duplicate; at most
+     the binding's cap is filed per pass and the rest is reported as overflow. A discovery never
+     changes this item's outcome, stage or lock. Where the binding has no `discover` op, list
+     the discoveries in the emit body only (gh-issue: `sdlc discover <issue> <run-id> <file>`,
+     then again with `--apply`).
 3. **EMIT exactly one outcome** — ADVANCE, BOUNCE, or PARK (build also defines CONTINUE, intake
    CLOSE) — never silent. **Every outcome releases the lock** (`sdlc:wip` off) on the way out.
 
@@ -235,6 +245,9 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    marker line first — except that ship's terminal ADVANCE first adds the shipped marker on its
    own and stops, with nothing else written, if that fails.
 
+   A pass that recorded discoveries lists them in the emit body under `### Discoveries`, one
+   line each: the title, and the issue it was filed as or noted on, or `overflow` / `unfiled`.
+
    Leave the worktree in place (dispatcher maintenance prunes worktrees for merged/dead branches,
    and build's CONTINUE resumption depends on reaped issues keeping theirs).
 4. **STOP** — reply the lane's one-line result, then end the reply with a fenced **JSON result
@@ -249,6 +262,12 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      ADVANCE, `"build"` after a build CONTINUE or a bounce to build, unchanged lane for PARK);
      `null` for IDLE and CLOSE.
    - Idle pass: `{"issue": null, "outcome": "IDLE", "next_stage": null, "notes": ""}`.
+   - `discoveries` *(optional)*: an array with one object per discovery this pass recorded
+     (WORK, *Discoveries*): `{"title": "…", "body": "…", "issue": 12, "result": "filed"}`, where
+     `issue` is the filed, noted or already-existing issue (`null` when none) and `result` is
+     `filed` | `noted` | `existing` | `overflow` | `unfiled` (`unfiled`: no `discover` op in this
+     binding). Absent or empty means no discoveries and is a no-op for the dispatcher; the field
+     never changes how `outcome` or `next_stage` is read.
    - The block is always the **last** element of the reply, exactly one per reply. A lane a project
      configures to process multiple items in one pass returns an **array** of result objects, one
      per item.

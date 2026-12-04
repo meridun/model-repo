@@ -384,6 +384,15 @@ pin. Each bullet obliges a fork as follows:
 A bare-sha pin stays legal only for a sync of unreleased `dev` work; the next sync moves it to a
 tag.
 
+**Discoveries (#19).** The binding contract gained an optional worker op, `discover`: a build,
+verify or audit worker files an out-of-scope finding as a new `stage:intake` issue linked to the
+issue it was working on, instead of dropping it or folding it into the change. The `gh-issue` core
+implements it as `sdlc discover <issue> <run-id> <file> [--apply]`; its per-pass cap is the
+`DISCOVERY_CAP` constant (3) at the top of `sdlc.mjs`, adapted there like `DEFAULT_BRANCH`. The
+README's STOP contract gained an optional `discoveries` field in the result block. A dispatcher
+that ignores the field keeps working. The `ado-feature` and `ado-pbi` bindings do not support the
+op, so a fork using one of them does nothing: its workers list discoveries in the emit body only.
+
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
 or updates its line in its port-back PR, so a port-back shows where an improvement came from.

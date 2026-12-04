@@ -85,6 +85,7 @@ queries PBIs).
 | `close` | PBI State → Removed (intake CLOSE); Done only at merge |
 | `pr-open` | in the single repo, linked to the PBI |
 | `stage-repair` | add the `stage:intake` tag via the core; as `ado-feature`, and also refuses a PBI tagged `sdlc:shipped` (shipped, awaiting merge) |
+| `discover` | none — not supported, as `ado-feature`; the worker lists discoveries in its emit body only |
 | everything else | as `ado-feature` |
 
 ## 10. Gotchas

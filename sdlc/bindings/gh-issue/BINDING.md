@@ -181,6 +181,7 @@ fallback, normative for what the op must do.
 | `write-section` | — | `gh issue view --json body` → splice your section → `gh issue edit <n> --body-file` |
 | `dep-edge` | — | §6 |
 | `file` | — | `gh issue create --title … --body-file … --label stage:intake` |
+| `discover` | `sdlc discover <issue> <run-id> <file> [--apply]` — `<file>` is a JSON array of `{"title", "body", "duplicate_of"?}` (title ≤ 100 characters on one line, body ≤ 2000). Dry run by default: prints each entry's key, planned action and top 3 dup candidates (untrusted titles withheld). `--apply` re-plans against live data, then per write: `file` → `gh issue create` with exactly one `--label stage:intake`, body headed `sdlc:discovery-key <key> from #<issue>` with the worker text fenced and `\| `-quoted; `note` → one comment on `duplicate_of`; then one `sdlc:discovery <run-id>` record comment on the origin. Logs `filed #n` / `noted on #m` / `existing #n` / `over cap, not filed`. The cap is `DISCOVERY_CAP` (3 writes per run-id) at the top of `sdlc.mjs`. Refuses with nothing written: run-id not the live claim owner, origin not at `stage:build` / `verify` / `audit`, unreadable or malformed file, `duplicate_of` the origin or not open, two entries with one key. An empty array is `discover: nothing to file` | `sdlc dup-check` per entry; then `gh issue create --title … --body-file … --label stage:intake` with the worker text fenced and quoted under a first line naming the origin; post a record comment on the origin listing what was filed; stop at 3 |
 | `close` | `sdlc emit … CLOSE` | `gh issue close <n> --comment …` |
 | `pr-open` | — | §7 |
 | `reap` | `sdlc gate --reap` (re-verifies each stale lock against live data before writing; removes `sdlc:wip`, then comments `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane. Its worktree is left in place for reuse.`) | re-fetch the newest trusted claim; still ≥ 2 h → remove `sdlc:wip` only and comment `sdlc-dispatch: reaped stale sdlc:wip lock owned by <run-id or "unknown"> (no activity ≥2h — worker presumed dead). Item re-enters its lane.` |
@@ -257,3 +258,9 @@ worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue
   the title of an untrusted, unvouched issue and marks the match as untrusted; `thread` is the
   only view that shows issue text with each author's trust. Conflict-scan acts only on
   same-repository PRs by a trusted author, and masks the branch name in its comment.
+- **A discovery issue is owner-authored, so it is trusted by association.** `sdlc discover` files
+  with the owner's token, so the new issue enters the pipeline at `stage:intake` with no vouch.
+  Its title and body come from worker output, which may echo text a stranger wrote. The body
+  keeps that text inside a fenced block with every line `| `-quoted, under fixed CLI lines, so
+  no line of it can be read as a marker, a `Depends on` declaration or a mention. Intake judges
+  it as data. The title is a single line of at most 100 characters with no control characters.
