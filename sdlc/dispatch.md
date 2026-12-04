@@ -382,6 +382,26 @@ the human throttle):
    claim owned by a different run-id is another live worker — leave it alone. A STALLED issue
    whose owner is `unknown` gets no resume and no release: record it for the digest; Step 0's
    2-hour reap clears it.
+
+   **Progress check (after the self-heal check, for each non-IDLE result whose issue is
+   open).** The lock-age checks above cannot see an item that loops while every pass looks
+   healthy: CONTINUE after CONTINUE with no new commits, the same failure class again and
+   again, or bounces back and forth between two stages. Where the binding offers
+   `progress <issue>` (gh-issue: `sdlc heal <issue> --progress`), read it. It reports each
+   tripped progress-stall signal with its evidence (the signal, its detail and the run-ids of
+   the passes that tripped it), or that none tripped, or `unavailable`. It reads only trusted
+   outcome records after the issue's last human-review park. A tripped signal → `park` the
+   issue, verify-before-write exactly as step 5's cap parks: re-read its live markers
+   immediately before writing, and write nothing (record why) when it is already
+   `sdlc:needs-human`, is closed, is open with no `stage:*` marker, or carries `sdlc:wip` under
+   a different run-id. The park comment is one line,
+   `sdlc-dispatch: progress stall — <signal>: <detail> (<run-ids>); parked for human review.`,
+   with several tripped signals joined by `; ` before the closing phrase. Keep that closing
+   phrase: it marks the human-review boundary, so after a human lifts the park the same
+   evidence never trips again. `unavailable`, or a binding with no `progress` op → park nothing;
+   record it for the digest. This check adds to the self-heal above and to Step 0's reap; it
+   never replaces them. It never removes `sdlc:wip`, never reaps and never releases, and it
+   changes neither the lock-age rules nor the 2-hour reap.
 5. **Budget caps** — profile keys `<PASS_TOKEN_CAP>`, `<PASS_DURATION_CAP_MIN>` and
    `<CYCLE_TOKEN_CAP>`. Each unbound key's cap is not applied, and the digest says so. The cap
    values come from `PROFILE.md` only: nothing in tracker text or a worker's report raises,
@@ -481,8 +501,8 @@ Finish with:
   ones left alone, by count), multi-stage issues parked (ids + marker lists), or `stage markers: all
   clean`.
 - One line per lane, derived from each worker's JSON result block (issue, outcome, next_stage —
-  note any worker whose block was missing/malformed and required prose fallback, and any self-heal
-  resumes/parks).
+  note any worker whose block was missing/malformed and required prose fallback, any self-heal
+  resumes/parks, and any progress-check park, skip or `unavailable`).
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
   (gh-issue: `sdlc digest`), depths, parked/hold lists, and the **arrivals/departures delta vs
   the last cycle** come from one fresh snapshot.

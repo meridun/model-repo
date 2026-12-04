@@ -240,8 +240,15 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    bounce for a *different* failure class (e.g. earlier bounces were red tests, this one is a
    merge conflict) starts its own count.
 
-   **The outcome is one operation — `emit <issue> <run-id> <OUTCOME> [--to <stage>]` with your
-   judgment body.** The op must (a) record a **machine-parseable outcome marker** (`sdlc:emit
+   **Name the failure class.** Where the binding's `emit` records one, a BOUNCE or CONTINUE
+   whose lane names a failure class (red tests, a merge conflict, missing red evidence, …)
+   passes it as the outcome's class: the lane's name for it, kebab-cased (`red-tests`,
+   `merge-conflict`). A class is a category name only. It never carries finding detail, and
+   never a security-sensitive specific. The dispatcher's progress check (`dispatch.md` step 4)
+   reads it to spot one failure recurring across passes.
+
+   **The outcome is one operation — `emit <issue> <run-id> <OUTCOME> [--to <stage>]
+   [--class <slug>]` with your judgment body.** The op must (a) record a **machine-parseable outcome marker** (`sdlc:emit
    <run-id> <OUTCOME>` as the first line of the outcome record — the signal claim-verify and the
    reaper use to tell a settled claim from a live one), (b) do the marker math atomically — stage
    swap for ADVANCE/BOUNCE, **validated against the stage graph** so illegal jumps and hand-typed

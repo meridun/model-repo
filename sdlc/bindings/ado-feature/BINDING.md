@@ -140,6 +140,7 @@ same operation names. `<SDLC_CLI>` = `pwsh ./sdlc.ps1` in that fork.
 | `closed-since` | WIQL on `ClosedDate` in window → successors of each |
 | `pr-list` / `pr-state` | §7 |
 | `lock-age` | stage Task's claim-line revision (§4) |
+| `progress` | none — not supported; the dispatcher's progress check is skipped |
 | `claim` / `next` | §4 CAS PATCH via the core; `next` orders by Priority then CreatedDate |
 | `emit` | Feature comment with `sdlc:emit <run-id> <OUTCOME>` first line; stage tag swap (graph-validated by the core); Task release; `sdlc:needs-human` on PARK; native State derivation |
 | `comment` | Feature discussion |

@@ -122,7 +122,8 @@ Azure DevOps PBIs).
 ## 4. The gh-issue deterministic core (recommended)
 
 `sdlc/bindings/gh-issue/sdlc.mjs` (plain Node, no dependencies) ships in the copied tree. Adapt
-the constants at its top — `DEFAULT_BRANCH`, `PROD_BRANCH`, and the worktree root function —
+the constants at its top — `DEFAULT_BRANCH`, `PROD_BRANCH`, and the worktree root function, plus
+the progress-stall thresholds if their defaults don't suit (§10, *Progress-stall check*) —
 and set `SDLC_CLI` in the profile. The CLI derives `<WORKTREE_ROOT>` from the main checkout as
 its sibling `<repo>-wt` (`<repo>` is the main checkout's directory name), so bind
 `WORKTREE_ROOT` to `../<repo>-wt`: `sdlc worktree <N>` creates `../<repo>-wt/<N>`, and
@@ -395,6 +396,22 @@ op, so a fork using one of them does nothing: its workers list discoveries in th
 The same README change adds a prompt-behavior rule every fork inherits: a security-sensitive
 finding is never a discovery and never goes into the emit body; the worker PARKs with a comment
 that names no detail and gives the detail only in its reply to the dispatcher.
+
+**Progress-stall check (#26).** The dispatcher's step 4 gained a progress check: after the
+lock-age self-heal, it reads the optional `progress <issue>` op for each non-IDLE result and parks
+an item that loops while every pass looks healthy (a no-progress CONTINUE streak, a repeated
+failure class, a ping-pong between two stages), verify-before-write, with the evidence. The park
+comment ends `parked for human review`, which marks the review boundary. The check never removes
+`sdlc:wip`, never reaps or releases, and leaves the lock-age rules and the 2-hour reap unchanged.
+The `emit` contract gained an optional `--class <slug>` (BOUNCE or CONTINUE, a category name
+only) and the README a rule for lanes to pass one. The `gh-issue` core implements `progress` as
+`sdlc heal [<lane>] <issue> --progress` and a `progress:` line on `sdlc context`; its `emit`
+writes `sdlc:class <slug>` and, on CONTINUE, `sdlc:head <sha|unknown>` directly under the marker
+line. Its thresholds are the constants `NO_PROGRESS_CONTINUE_LIMIT` (2), `REPEATED_CLASS_LIMIT`
+(3) and `PING_PONG_CYCLES` (3) at the top of `sdlc.mjs`, adapted there like `DEFAULT_BRANCH`. A
+fork on the `gh-issue` binding re-copies the binding and the core prompts; plain `heal` output is
+unchanged. The `ado-feature` and `ado-pbi` bindings do not support the op, so a fork using one of
+them does nothing: its dispatcher skips the check.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
