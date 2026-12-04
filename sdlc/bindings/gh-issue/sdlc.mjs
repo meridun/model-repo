@@ -398,6 +398,26 @@ export function formatAuthorTrust(login, association) {
 /** The wip-lock reap threshold: two full hourly cycles. */
 export const WIP_STALE_MS = 2 * 60 * 60 * 1000;
 
+/**
+ * Progress-stall thresholds (#26), read by `detectProgressStalls`. Adapt like
+ * `DEFAULT_BRANCH`. They add to the lock-age reaper above, never replace it.
+ *   NO_PROGRESS_CONTINUE_LIMIT  CONTINUE passes in a row that left the branch
+ *                               head where the previous CONTINUE left it (2 =
+ *                               three CONTINUEs on one head)
+ *   REPEATED_CLASS_LIMIT        newest classed outcomes carrying one failure
+ *                               class (3, so the README bounce cap, which
+ *                               parks on the third same-pair bounce, stays
+ *                               authoritative within a stage pair)
+ *   PING_PONG_CYCLES            full A/B cycles of ADVANCE/BOUNCE targets
+ *                               alternating between exactly two stages
+ */
+export const NO_PROGRESS_CONTINUE_LIMIT = 2;
+export const REPEATED_CLASS_LIMIT = 3;
+export const PING_PONG_CYCLES = 3;
+/** A failure class: a kebab-case category name, at most 40 characters. */
+export const FAILURE_CLASS_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const FAILURE_CLASS_MAX = 40;
+
 /** Priority ordering for CLAIM: lower rank sorts first. Unlabeled sorts last. */
 export const PRIORITY_RANK = {
   'priority:critical': 0,
@@ -866,6 +886,150 @@ export function summarizeBounces(comments) {
     || (a.from < b.from ? -1 : a.from > b.from ? 1 : 0)
     || (a.to < b.to ? -1 : a.to > b.to ? 1 : 0)
   ));
+}
+
+/** True for a failure-class slug `emit --class` accepts (#26). Pure. */
+export function isValidFailureClass(slug) {
+  return typeof slug === 'string' && slug.length <= FAILURE_CLASS_MAX
+    && FAILURE_CLASS_PATTERN.test(slug);
+}
+
+/** Any outcome marker on a comment's first line (summarizeBounces' regex, all outcomes). */
+const OUTCOME_MARKER =
+  /^sdlc:emit\s+(\S+)\s+(ADVANCE|BOUNCE|PARK|CONTINUE|CLOSE)(?:\s+(?:→|->)\s*stage:(\S+))?/;
+/** An attribute line `sdlc emit` writes directly under the marker (#26). */
+const OUTCOME_ATTR = /^sdlc:(head|class) (\S+)$/;
+/** A dispatcher park comment's first line: a human-review boundary (#26). */
+const DISPATCH_PARK = /^sdlc-dispatch:.*parked for human review/;
+const FULL_SHA = /^[0-9a-f]{40}$/;
+
+/**
+ * The trusted outcome records after the last human-review boundary (#26),
+ * chronological: `[{ runId, outcome, to, head, cls, createdAt }]`.
+ *
+ * The boundary is the newest trusted comment that is an `sdlc:emit … PARK`
+ * marker, or whose first line starts `sdlc-dispatch:` and contains `parked for
+ * human review`: lifting a park is a human act, so the history before it is
+ * reviewed and never re-trips a signal. Only first lines are matched, and
+ * attribute lines (`sdlc:head <sha>`, `sdlc:class <slug>`) are read only from
+ * the contiguous block directly under the marker, which ends at the blank line
+ * `emit` writes before the body — a forged attribute in quoted body text is
+ * never read. `runId` passes `formatOwner`; `to` is a valid stage or null;
+ * `head` is a 40-hex sha or null (`unknown`, malformed); `cls` passes
+ * `isValidFailureClass` or is null. Untrusted comments and legacy bare outcome
+ * lines are ignored. Pure.
+ */
+export function parseOutcomeRecords(comments) {
+  let records = [];
+  for (const c of (Array.isArray(comments) ? comments : []).filter(isTrustedComment)) {
+    const lines = String(c?.body ?? '').split(/\r?\n/);
+    if (DISPATCH_PARK.test(lines[0])) {
+      records = [];
+      continue;
+    }
+    const m = lines[0].match(OUTCOME_MARKER);
+    if (!m) continue;
+    if (m[2] === 'PARK') {
+      records = [];
+      continue;
+    }
+    const attrs = {};
+    for (const line of lines.slice(1)) {
+      const a = line.match(OUTCOME_ATTR);
+      if (!a) break;
+      if (!(a[1] in attrs)) attrs[a[1]] = a[2];
+    }
+    records.push({
+      runId: formatOwner(m[1]),
+      outcome: m[2],
+      to: m[3] && isValidStage(m[3]) ? m[3] : null,
+      head: FULL_SHA.test(attrs.head ?? '') ? attrs.head : null,
+      cls: isValidFailureClass(attrs.class) ? attrs.class : null,
+      createdAt: c.createdAt ?? null,
+    });
+  }
+  return records;
+}
+
+/**
+ * Progress-stall signals over an issue's comments (#26). Returns `null` when
+ * the input is not an array (unavailable — never a trip), else
+ * `[{ signal, detail, runIds }]` in fixed order, `runIds` oldest first:
+ *   no-progress-continue  the trailing CONTINUE run on one known head has
+ *                         more than `noProgress` repeats (`3 CONTINUE at head <sha7>`)
+ *   repeated-class        the newest `repeatedClass`+ classed records share
+ *                         one class; unclassed records are transparent
+ *                         (`class <slug> x<n>`)
+ *   ping-pong             the last 2 × `pingPongCycles` ADVANCE/BOUNCE targets
+ *                         alternate between exactly two stages (`<a>/<b> x<n> cycles`)
+ * Pure.
+ */
+export function detectProgressStalls(comments, limits = {}) {
+  if (!Array.isArray(comments)) return null;
+  const noProgress = limits.noProgress ?? NO_PROGRESS_CONTINUE_LIMIT;
+  const repeatedClass = limits.repeatedClass ?? REPEATED_CLASS_LIMIT;
+  const pingPongCycles = limits.pingPongCycles ?? PING_PONG_CYCLES;
+  const records = parseOutcomeRecords(comments);
+  const stalls = [];
+
+  // No-progress CONTINUE: trailing CONTINUEs on one known head.
+  const last = records.at(-1);
+  if (last?.outcome === 'CONTINUE' && last.head) {
+    let i = records.length - 1;
+    while (i > 0 && records[i - 1].outcome === 'CONTINUE' && records[i - 1].head === last.head) i -= 1;
+    const run = records.slice(i);
+    if (run.length - 1 >= noProgress) {
+      stalls.push({
+        signal: 'no-progress-continue',
+        detail: `${run.length} CONTINUE at head ${last.head.slice(0, 7)}`,
+        runIds: run.map((r) => r.runId),
+      });
+    }
+  }
+
+  // Repeated failure class: newest classed records, one class.
+  const classed = records.filter((r) => r.cls);
+  const newestCls = classed.at(-1)?.cls;
+  if (newestCls) {
+    let i = classed.length - 1;
+    while (i > 0 && classed[i - 1].cls === newestCls) i -= 1;
+    const streak = classed.slice(i);
+    if (streak.length >= repeatedClass) {
+      stalls.push({
+        signal: 'repeated-class',
+        detail: `class ${newestCls} x${streak.length}`,
+        runIds: streak.map((r) => r.runId),
+      });
+    }
+  }
+
+  // Ping-pong: the trailing ADVANCE/BOUNCE targets alternate between two stages.
+  const moves = records.filter((r) => (r.outcome === 'ADVANCE' || r.outcome === 'BOUNCE') && r.to);
+  const span = 2 * pingPongCycles;
+  if (pingPongCycles > 0 && moves.length >= span) {
+    const window = moves.slice(-span);
+    const [a, b] = [window[0].to, window[1].to];
+    const alternates = a !== b && window.every((r, k) => r.to === (k % 2 === 0 ? a : b));
+    if (alternates) {
+      stalls.push({
+        signal: 'ping-pong',
+        detail: `${a}/${b} x${pingPongCycles} cycles`,
+        runIds: window.map((r) => r.runId),
+      });
+    }
+  }
+  return stalls;
+}
+
+/**
+ * The shared progress text for `heal --progress` and `context` (#26): `none`,
+ * `unavailable` (null input), or `<signal> — <detail> (<run-ids>)` per stall,
+ * joined with `; `. Pure.
+ */
+export function formatProgressLine(stalls) {
+  if (!Array.isArray(stalls)) return 'unavailable';
+  if (stalls.length === 0) return 'none';
+  return stalls.map((s) => `${s.signal} — ${s.detail} (${s.runIds.join(', ')})`).join('; ');
 }
 
 /**
@@ -2329,6 +2493,30 @@ function fetchLockComments(gh, issue) {
 }
 
 /**
+ * The remote head of issue `<issue>`'s branch, for a CONTINUE's `sdlc:head`
+ * line (#26): the one remote branch named `<type>/<issue>-<slug>` (design's
+ * `docs/<issue>-design` excluded) with a 40-hex sha. Zero or several matches,
+ * or any read/parse failure → null. A read only: never a reason to refuse.
+ */
+function fetchBranchHead(gh, issue) {
+  try {
+    const out = gh([
+      'api', 'repos/{owner}/{repo}/branches', '--paginate',
+      '--jq', '.[] | [.name, .commit.sha] | @tsv',
+    ]);
+    const nameRe = new RegExp(`^[A-Za-z0-9._-]+/${Number(issue)}-[^/]+$`);
+    const hits = String(out ?? '').split(/\r?\n/)
+      .map((line) => line.split('\t'))
+      .filter(([name]) => nameRe.test(name ?? '') && name !== `docs/${Number(issue)}-design`);
+    if (hits.length !== 1) return null;
+    const sha = (hits[0][1] ?? '').trim();
+    return FULL_SHA.test(sha) ? sha : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * One issue's author trust, labels and body, via REST (`gh issue view --json`
  * cannot return `authorAssociation`). Returns `{ number, state, title, body,
  * author, authorAssociation, labels:[name], pullRequest }`; `state` is
@@ -2554,21 +2742,37 @@ function cmdEmit(args, { gh, log }) {
   const toIdx = args.indexOf('--to');
   const bodyIdx = args.indexOf('--body');
   const bodyFileIdx = args.indexOf('--body-file');
+  const classIdx = args.indexOf('--class');
   const toStage = toIdx >= 0 ? args[toIdx + 1] : null;
   const bodyText = bodyIdx >= 0 ? args[bodyIdx + 1] : null;
   const bodyFile = bodyFileIdx >= 0 ? args[bodyFileIdx + 1] : null;
+  const failureClass = classIdx >= 0 ? (args[classIdx + 1] ?? '') : null;
   const flagValueIdx = new Set(
-    [toIdx, bodyIdx, bodyFileIdx].filter((i) => i >= 0).map((i) => i + 1),
+    [toIdx, bodyIdx, bodyFileIdx, classIdx].filter((i) => i >= 0).map((i) => i + 1),
   );
   const positional = args.filter((a, i) => !a.startsWith('--') && !flagValueIdx.has(i));
   const issue = requireIssue(positional[0]);
   const runId = positional[1];
   const outcome = positional[2];
   if (!runId || !outcome) {
-    throw new SdlcError('emit requires a run-id and outcome: sdlc emit <issue> <run-id> <outcome> [--to <stage>] [--body <text>|--body-file <file>]');
+    throw new SdlcError('emit requires a run-id and outcome: sdlc emit <issue> <run-id> <outcome> [--to <stage>] [--class <slug>] [--body <text>|--body-file <file>]');
   }
   if (bodyText !== null && bodyFile !== null) {
     throw new SdlcError('emit takes --body or --body-file, not both');
+  }
+  // Failure class (#26): a category slug, on BOUNCE or CONTINUE only; checked
+  // before any read, so a refusal writes nothing and the claim stays live.
+  if (failureClass !== null) {
+    if (outcome !== 'BOUNCE' && outcome !== 'CONTINUE') {
+      throw new SdlcError(`emit refused: --class applies to BOUNCE or CONTINUE, not ${oneLine(outcome)}`, {
+        next: 'drop --class and rerun; nothing was written.',
+      });
+    }
+    if (!isValidFailureClass(failureClass)) {
+      throw new SdlcError(`emit refused: --class "${oneLine(failureClass).slice(0, 60)}" is not a kebab-case slug of at most 40 characters`, {
+        next: 'rerun with a category name such as red-tests or merge-conflict (never finding detail); nothing was written.',
+      });
+    }
   }
 
   // Ownership: only the live claim's winner may settle it. A worker that lost
@@ -2619,6 +2823,13 @@ function cmdEmit(args, { gh, log }) {
   // settled) claim.
   const body = bodyFile ? fs.readFileSync(bodyFile, 'utf8') : (bodyText ?? '');
   const marker = `sdlc:emit ${runId} ${outcome}${toStage ? ` → stage:${toStage}` : ''}`;
+  // Progress-stall inputs (#26): attribute lines directly under the marker,
+  // ended by the blank line before the body. Absent attributes leave the
+  // comment exactly as before.
+  const attrs = [];
+  if (outcome === 'CONTINUE') attrs.push(`sdlc:head ${fetchBranchHead(gh, issue) ?? 'unknown'}`);
+  if (failureClass !== null) attrs.push(`sdlc:class ${failureClass}`);
+  const head = [marker, ...attrs].join('\n');
 
   // Ship's terminal ADVANCE (#61): add sdlc:shipped on its own, before anything
   // else, so a missing label refuses the emit with nothing written (the claim
@@ -2636,7 +2847,7 @@ function cmdEmit(args, { gh, log }) {
       });
     }
   }
-  gh(['issue', 'comment', issue, '--body', body ? `${marker}\n\n${body}` : marker]);
+  gh(['issue', 'comment', issue, '--body', body ? `${head}\n\n${body}` : head]);
 
   const addLater = plan.addLabels.filter((l) => !preAdd.includes(l));
   if (plan.removeLabels.length || addLater.length) {
@@ -2745,13 +2956,17 @@ function cmdContext(args, { gh, git, log }) {
     log(`prs (head ${branch}): none`);
   }
   // Advisory only (core bounce cap): never fail a worker's context step over it.
+  // The progress line (#26) shares the same single comments read.
   try {
-    const bounces = summarizeBounces(fetchLockComments(gh, issue));
+    const comments = fetchLockComments(gh, issue);
+    const bounces = summarizeBounces(comments);
     log(bounces.length
       ? `bounces: ${bounces.map((b) => `${b.from}→${b.to} ×${b.count}`).join(', ')}`
       : 'bounces: none');
+    log(`progress: ${formatProgressLine(detectProgressStalls(comments))}`);
   } catch {
     log('bounces: unavailable');
+    log('progress: unavailable');
   }
 }
 
@@ -3389,11 +3604,15 @@ function cmdLanes(args, { gh, log }) {
 /** A `heal` STALLED line's verdict; the live claim's owner follows it (#62). */
 const HEAL_STALLED = `STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`;
 
-function cmdHeal(args, { gh, log }) {
+function cmdHeal(rawArgs, { gh, log }) {
   // Three forms:
   //   heal <lane> <issue>  explicit issue, lane advisory (self-heal after a known worker)
   //   heal <issue>         explicit issue, no lane
   //   heal <lane>          NO issue → auto-discover every stalled wip issue in the lane
+  // `--progress` (#26, issue forms only) adds the progress-stall check; without
+  // it the output and the reads are unchanged.
+  const progress = rawArgs.includes('--progress');
+  const args = rawArgs.filter((a) => a !== '--progress');
   const isIssueArg = (a) => /^#?\d+$/.test(String(a ?? ''));
   let lane = null;
   let issueArg = null;
@@ -3403,6 +3622,10 @@ function cmdHeal(args, { gh, log }) {
   } else if (args.length === 1) {
     if (isIssueArg(args[0])) issueArg = args[0];
     else lane = args[0];
+  }
+
+  if (progress && !issueArg) {
+    throw new SdlcError('heal --progress needs an issue: sdlc heal [<lane>] <issue> --progress');
   }
 
   if (issueArg) {
@@ -3416,6 +3639,22 @@ function cmdHeal(args, { gh, log }) {
       log(`heal: #${issue}${laneNote} ${HEAL_STALLED} ${ownerNote(gh, issue)}`);
     } else {
       log(`heal: #${issue}${laneNote} OK — lock cleared; ${stagesOf(labels)[0] ? `now stage:${stagesOf(labels)[0]}` : 'no stage label'}.`);
+    }
+    if (progress) {
+      // Advisory (#26): an unreadable history is `unavailable`, never a trip.
+      let stalls = null;
+      try {
+        stalls = detectProgressStalls(fetchLockComments(gh, issue));
+      } catch {
+        stalls = null;
+      }
+      if (stalls === null) log(`heal: #${issue}${laneNote} progress unavailable`);
+      else if (stalls.length === 0) log(`heal: #${issue}${laneNote} progress OK`);
+      else {
+        for (const s of stalls) {
+          log(`heal: #${issue}${laneNote} progress-stall ${formatProgressLine([s])}`);
+        }
+      }
     }
     return;
   }
@@ -4483,8 +4722,9 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   Worker-side:
   sdlc claim    <issue> [<run-id> <lane>] [--verify]  add ${WIP_LABEL} + claim comment; --verify exits 1 on a lost race
   sdlc claim    --next <lane> <run-id>                CLI picks the next eligible issue for the lane + claims it; exits 1 with idle if none
-  sdlc emit     <issue> <run-id> <ADVANCE|BOUNCE|PARK|CONTINUE|CLOSE> [--to <stage>] [--body <text>|--body-file <file>]
-                                    post the sdlc:emit marker comment + do the outcome's label math
+  sdlc emit     <issue> <run-id> <ADVANCE|BOUNCE|PARK|CONTINUE|CLOSE> [--to <stage>] [--class <slug>] [--body <text>|--body-file <file>]
+                                    post the sdlc:emit marker comment + do the outcome's label math;
+                                    --class (BOUNCE/CONTINUE) adds "sdlc:class <slug>", CONTINUE adds "sdlc:head <sha|unknown>"
   sdlc advance  <issue> <to-stage>  validate + swap stage label, drop ${WIP_LABEL} (dispatcher-side swaps; workers use emit)
   sdlc context  <issue>             branch + status + issue labels/state + PRs
   sdlc thread   <issue>             issue text + comments with author trust; untrusted text withheld
@@ -4502,8 +4742,9 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc maint-release <run-id>       release the maintenance lock (idempotent)
   sdlc lanes    [--issue <N>]       per-lane depth + eligibility + stage-label integrity; --issue filters eligibility to <N> + prints a focus verdict
   sdlc stage-repair <issue>         Step 0b: add stage:intake; refuses untrusted, held, shipped
-  sdlc heal     [<lane>] [<issue>]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
-                                    each STALLED line ends "owner <run-id>" or "owner unknown"
+  sdlc heal     [<lane>] [<issue>] [--progress]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
+                                    each STALLED line ends "owner <run-id>" or "owner unknown";
+                                    --progress (issue forms) adds progress-stall lines, "progress OK" or "progress unavailable"
   sdlc git-maint [--apply]          fetch --prune (always), ff ${DEFAULT_BRANCH}, prune ancestry/squash-merged branches, PR state (dry run unless --apply)
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)
   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed

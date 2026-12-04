@@ -55,13 +55,14 @@ Read-side (never mutate):
 | `closed-since <window>` | issues closed in the window and the open issues each was blocking (close sweep work-list). |
 | `pr-list` / `pr-state <branch>` | open PRs with head branch + mergeability; merge state of a branch's PR. |
 | `lock-age <issue>` | server-provable owner + age of the live lock, or **unprovable** (then never reap). |
+| `progress <issue>` | *(optional)* progress-stall signals over the issue's trusted outcome records after its last human-review boundary (an outcome PARK, or a dispatcher park comment ending `parked for human review`): a no-progress CONTINUE streak (branch head unchanged), a repeated failure class, a ping-pong between two stages. Each tripped signal comes with its evidence (signal, detail, run-ids of the passes), else `none`, else `unavailable`. It never trips on unreadable or unrecorded data. Absent → the dispatcher skips its progress check. |
 
 Write-side, worker:
 
 | Op | Contract |
 |---|---|
 | `claim <issue> <run-id> <lane>` | refuse an issue that is neither by a trusted author nor vouched; otherwise take the lock: `sdlc:wip` on, owner + server timestamp recorded, ownership verified; non-zero / "lost" on a lost race. `next <lane> <run-id>` picks the next eligible issue by the binding's order and claims it. |
-| `emit <issue> <run-id> <OUTCOME> [--to <stage>]` | outcome marker line first, then stage-graph-validated marker math (a stage-adding transition drops `sdlc:shipped`), then lock release — atomically, refusing when `run-id` doesn't own the live claim. Ship's terminal ADVANCE adds `sdlc:shipped` on its own before the marker line and writes nothing else if that add fails. A binding with a deterministic core also refuses, writing nothing, an intake or design ADVANCE while an open clarification marker remains in a section that lane checks. |
+| `emit <issue> <run-id> <OUTCOME> [--to <stage>] [--class <slug>]` | outcome marker line first, then stage-graph-validated marker math (a stage-adding transition drops `sdlc:shipped`), then lock release — atomically, refusing when `run-id` doesn't own the live claim. Ship's terminal ADVANCE adds `sdlc:shipped` on its own before the marker line and writes nothing else if that add fails. A binding with a deterministic core also refuses, writing nothing, an intake or design ADVANCE while an open clarification marker remains in a section that lane checks. A core that offers `progress` may record, directly under the marker line, the failure class of a BOUNCE or CONTINUE and, on CONTINUE, the issue branch's head; it refuses, writing nothing, a class on any other outcome or one that is not a category slug. |
 | `comment <issue> <body>` | protocol traffic on the comment channel. |
 | `write-section <issue> <heading> <body>` | create/replace one owned artifact section, preserving everything else. |
 | `dep-edge <dependent> <blocker>` | record a blocked-by edge. |
