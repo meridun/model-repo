@@ -95,7 +95,9 @@ no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
   (build → verify → audit) so the fix is re-tested and re-audited. A security fix legitimately laps the
   loop — that's the cost of correctness, not a kink.
 - **Review the diff, not the world.** Scope to what the branch changed vs `<DEFAULT_BRANCH>`; full-repo
-  audits are a separate, human-initiated activity.
+  audits are a separate, human-initiated activity. A security-sensitive weakness you notice
+  outside the diff is not a discovery: PARK with a comment that names no detail of it, and give
+  the detail only to the dispatcher (README WORK, *Discoveries*).
 - **Prior work is re-checked, not trusted.** An existing report is re-audited, never skipped on
   (README WORK); a trusted human's rewind comment says where to look first. Evidence that the work
   already shipped (merged PR) → PARK with the evidence for a human to close.

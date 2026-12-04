@@ -210,6 +210,14 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      changes this item's outcome, stage or lock. Where the binding has no `discover` op, list
      the discoveries in the emit body only (gh-issue: `sdlc discover <issue> <run-id> <file>`,
      then again with `--apply`).
+
+     **A security-sensitive finding is not a discovery.** An exploitable weakness you notice
+     outside this change never goes to `discover` and never into the emit body's
+     `### Discoveries` list, because both are tracker text and the tracker may be public. PARK
+     this item instead, with a comment that names no detail of the finding (no path, command,
+     symptom or weakness class), only that a finding is held for the owner. Give the detail only
+     in your reply to the dispatcher, never in tracker text: not a comment, the emit body, a
+     filed issue, a commit message or a branch name.
 3. **EMIT exactly one outcome** — ADVANCE, BOUNCE, or PARK (build also defines CONTINUE, intake
    CLOSE) — never silent. **Every outcome releases the lock** (`sdlc:wip` off) on the way out.
 

@@ -264,3 +264,9 @@ worker's trust-filtered view of an issue. `sdlc worktree <issue>` adds the issue
   keeps that text inside a fenced block with every line `| `-quoted, under fixed CLI lines, so
   no line of it can be read as a marker, a `Depends on` declaration or a mention. Intake judges
   it as data. The title is a single line of at most 100 characters with no control characters.
+- **A filed discovery is public on a public repo.** The issue, the note and the record comment
+  are readable by anyone who can read the repo, and so is every emit body. A security-sensitive
+  finding therefore never goes through `sdlc discover` or the `### Discoveries` list: the worker
+  PARKs with a comment that names no detail and gives the detail only to the dispatcher
+  (`../../README.md`, WORK *Discoveries*). The CLI cannot tell a security finding from any other
+  entry; this rule is the worker's.
