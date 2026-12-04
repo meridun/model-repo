@@ -62,6 +62,10 @@ convention are in
   the human, the session-start check, a maintenance cycle, running one issue with `focus.md`, the
   checks after each worker, the queued gate, answering a PARK, the digest, and building a held
   issue by hand, ending in a pasteable prompt. Each request can run in a fresh session.
+- `sdlc worktree` requires a conforming branch (#83). It no longer defaults the branch to
+  `feat/<N>`, which broke the `<type>/<issue#>-<slug>` convention and hid the branch from
+  everything keyed on it (the CONTINUE `sdlc:head` line read `unknown`). A missing branch, or one
+  that does not match `<type>/<N>-<slug>` for the issue, is refused before any git call.
 
 ### Porting notes
 
@@ -137,6 +141,11 @@ convention are in
   `<common dir>/worktrees/`; a bare repo named `.git` now fails that probe. A fork that adapted
   `resolveMainCheckout` ports the extra probe; test fakes for it must answer the new call.
   Attended runbook (#70): none.
+  Worktree branch (#83): `sdlc worktree <issue> <branch>` now requires the branch, and it must
+  match `<type>/<issue>-<slug>`; a missing one is refused with `worktree: a branch is required
+  (…)`, a non-conforming one with `worktree: branch "<branch>" does not match <type>/<N>-<slug>
+  for #<N>`, both before any fetch or `worktree add`, with a `next:` naming the form. New export
+  `isIssueBranch(name, issue)`, which `emit`'s CONTINUE `sdlc:head` lookup now shares.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -168,7 +177,9 @@ convention are in
   pipeline, since `cycle-prep --apply` passes the flag through; a fork that calls bare
   `sdlc git-maint` from its own scripts must add `--apply` to keep pruning branches and updating
   the default branch. Attended runbook (#70): not breaking; forks copy one new core file,
-  `sdlc/attended.md`.
+  `sdlc/attended.md`. Worktree branch (#83): not breaking for the lane prompts, which name the
+  branch; a fork script that calls `sdlc worktree <N>` without a branch, or with one off the
+  `<type>/<N>-<slug>` convention, must now pass a conforming one.
 
 ## v0.1.0
 

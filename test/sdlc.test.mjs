@@ -123,6 +123,7 @@ import {
   parseOutcomeRecords,
   detectProgressStalls,
   formatProgressLine,
+  isIssueBranch,
 } from '../sdlc/bindings/gh-issue/sdlc.mjs';
 
 /**
@@ -3372,13 +3373,13 @@ describe('runSdlc worktree', () => {
       const git = fakeExec({
         [COMMON_DIR]: EXAMPLE_COMMON_DIR,
         [MAIN_PROBE]: EXAMPLE_MAIN_PROBE,
-        'branch --list feat/7': '  feat/7\n',
+        'branch --list feat/7-x': '  feat/7-x\n',
       });
       const logs = [];
-      runSdlc(['worktree', '7'], { git, log: (m) => logs.push(m), root });
-      const add = ['worktree', 'add', expected, 'feat/7'];
+      runSdlc(['worktree', '7', 'feat/7-x'], { git, log: (m) => logs.push(m), root });
+      const add = ['worktree', 'add', expected, 'feat/7-x'];
       assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(add)));
-      assert.ok(logs.includes(`worktree: ${expected} (branch feat/7)`));
+      assert.ok(logs.includes(`worktree: ${expected} (branch feat/7-x)`));
     });
 
     it(`creates a new branch off origin/${DEFAULT_BRANCH} at the same path (root ${root})`, () => {
@@ -3407,8 +3408,8 @@ describe('runSdlc worktree', () => {
       };
       const logs = [];
       const fromWorktree = path.join(base, 'acme-wt', '5');
-      runSdlc(['worktree', '12'], { git, log: (m) => logs.push(m), root: fromWorktree });
-      assert.ok(logs.includes(`worktree: ${target} (branch feat/12)`));
+      runSdlc(['worktree', '12', 'feat/12-x'], { git, log: (m) => logs.push(m), root: fromWorktree });
+      assert.ok(logs.includes(`worktree: ${target} (branch feat/12-x)`));
       const link = path.join(target, 'node_modules');
       assert.equal(fs.lstatSync(link).isSymbolicLink(), true);
       assert.equal(fs.readFileSync(path.join(link, 'canary.txt'), 'utf8'), 'canary');
@@ -3428,7 +3429,7 @@ describe('runSdlc worktree', () => {
         return responses[key] ?? '';
       };
       assert.throws(
-        () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/example-repo' }),
+        () => runSdlc(['worktree', '33', 'feat/33-x'], { git, log: () => {}, root: '/x/example-repo' }),
         (err) =>
           err instanceof SdlcError && /could not resolve the main checkout/.test(err.message),
         name,
@@ -3442,7 +3443,7 @@ describe('runSdlc worktree', () => {
     for (const dir of [path.resolve('/x/gd'), submodule]) {
       const git = fakeExec({ [COMMON_DIR]: `${dir}\n` });
       assert.throws(
-        () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/example-repo' }),
+        () => runSdlc(['worktree', '33', 'feat/33-x'], { git, log: () => {}, root: '/x/example-repo' }),
         /could not resolve the main checkout \(unsupported layout: /,
       );
     }
@@ -3451,7 +3452,7 @@ describe('runSdlc worktree', () => {
   it('refuses a separate git dir named .git outside the checkout, before any fetch (#64)', () => {
     const git = fakeExec({ ...SEPARATE_DOT_GIT });
     assert.throws(
-      () => runSdlc(['worktree', '33'], { git, log: () => {}, root: '/x/co' }),
+      () => runSdlc(['worktree', '33', 'feat/33-x'], { git, log: () => {}, root: '/x/co' }),
       (err) =>
         err instanceof SdlcError &&
         /could not resolve the main checkout \(unsupported layout: /.test(err.message),
@@ -3468,6 +3469,78 @@ describe('runSdlc worktree', () => {
         arg,
       );
       assert.equal(git.calls.length, 0, arg);
+    }
+  });
+
+  it('refuses a missing branch before touching git, naming the <type>/<N>-<slug> form (#83)', () => {
+    for (const args of [['worktree', '83'], ['worktree', '83', '']]) {
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
+      assert.throws(
+        () => runSdlc(args, { git, log: () => {}, root: '/x/example-repo' }),
+        (err) =>
+          err instanceof SdlcError &&
+          /a branch is required/.test(err.message) &&
+          err.message.includes('<type>/83-<slug>') &&
+          typeof err.next === 'string' &&
+          err.next.includes('sdlc worktree 83 <type>/83-<slug>'),
+        JSON.stringify(args),
+      );
+      assert.equal(git.calls.length, 0, JSON.stringify(args));
+    }
+  });
+
+  it('refuses a branch that does not match <type>/<N>-<slug> before touching git (#83)', () => {
+    for (const branch of ['feat/83', 'feat/84-x', 'feat/830-x', '-b/83-x']) {
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
+      assert.throws(
+        () => runSdlc(['worktree', '83', branch], { git, log: () => {}, root: '/x/example-repo' }),
+        (err) =>
+          err instanceof SdlcError &&
+          err.message.includes(`branch "${branch}" does not match <type>/83-<slug> for #83`) &&
+          typeof err.next === 'string' &&
+          err.next.includes('sdlc worktree 83 <type>/83-<slug>'),
+        branch,
+      );
+      assert.equal(git.calls.length, 0, branch);
+    }
+  });
+
+  it('masks control characters in a refused branch name (#83)', () => {
+    const git = fakeExec({});
+    assert.throws(
+      () => runSdlc(['worktree', '83', 'feat/83\nx'], { git, log: () => {}, root: '/x/example-repo' }),
+      (err) => err instanceof SdlcError && !err.message.includes('\n') && err.message.includes('"feat/83 x"'),
+    );
+    assert.equal(git.calls.length, 0);
+  });
+
+  it('creates <WORKTREE_ROOT>/83 on a conforming branch (#83)', () => {
+    const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
+    const logs = [];
+    runSdlc(['worktree', '83', 'feat/83-worktree-branch'], {
+      git, log: (m) => logs.push(m), root: '/x/example-repo',
+    });
+    const target = path.join(path.resolve('/x/example-repo', '..', 'example-repo-wt'), '83');
+    const add = ['worktree', 'add', '-b', 'feat/83-worktree-branch', target, `origin/${DEFAULT_BRANCH}`];
+    assert.ok(git.calls.some((c) => JSON.stringify(c) === JSON.stringify(add)));
+    assert.ok(logs.includes(`worktree: ${target} (branch feat/83-worktree-branch)`));
+  });
+});
+
+describe('isIssueBranch (#83)', () => {
+  it('accepts <type>/<N>-<slug> for exactly that issue', () => {
+    for (const name of ['feat/83-worktree-branch', 'fix/83-x', 'docs/83-design', 'chore/83-a.b_c-d']) {
+      assert.equal(isIssueBranch(name, 83), true, name);
+      assert.equal(isIssueBranch(name, '83'), true, name);
+    }
+  });
+
+  it('rejects anything else', () => {
+    for (const name of [
+      'feat/83', 'feat/84-x', 'feat/830-x', '83-x', 'feat/83-', 'feat/83-a/b', '-x/83-y',
+      'feat/83-a b', 'feat/83--x', '/83-x', 'a/b/83-x', 'feat/083-x', 'feat/83-x\n', '', undefined, null, 83,
+    ]) {
+      assert.equal(isIssueBranch(name, 83), false, JSON.stringify(name));
     }
   });
 });
