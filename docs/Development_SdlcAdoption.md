@@ -392,6 +392,9 @@ implements it as `sdlc discover <issue> <run-id> <file> [--apply]`; its per-pass
 README's STOP contract gained an optional `discoveries` field in the result block. A dispatcher
 that ignores the field keeps working. The `ado-feature` and `ado-pbi` bindings do not support the
 op, so a fork using one of them does nothing: its workers list discoveries in the emit body only.
+The same README change adds a prompt-behavior rule every fork inherits: a security-sensitive
+finding is never a discovery and never goes into the emit body; the worker PARKs with a comment
+that names no detail and gives the detail only in its reply to the dispatcher.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
