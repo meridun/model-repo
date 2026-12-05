@@ -15,7 +15,7 @@ Spec version: `model-repo v0.1.0`
 | Key | Value |
 |---|---|
 | `BINDING` | `ado-pbi` |
-| `SDLC_CLI` | `pwsh ./sdlc.ps1` (the `ado-feature` core with the Feature level dropped) |
+| `SDLC_CLI` | `pwsh <REPO_PATH>/sdlc.ps1` (pinned to the main checkout; the `ado-feature` core with the Feature level dropped) |
 | `SPEC_VERSION` | `model-repo v0.1.0` |
 | `PROJECT` | `monotool` |
 | `REPO_PATH` | `C:\work\monotool` |

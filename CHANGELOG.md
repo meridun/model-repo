@@ -66,6 +66,18 @@ convention are in
   `feat/<N>`, which broke the `<type>/<issue#>-<slug>` convention and hid the branch from
   everything keyed on it (the CONTINUE `sdlc:head` line read `unknown`). A missing branch, or one
   that does not match `<type>/<N>-<slug>` for the issue, is refused before any git call.
+- Instance layer outside the copied tree (#86). The profile is `.sdlc/PROFILE.md` at the
+  repository root when that file exists, otherwise `sdlc/PROFILE.md`; every read instruction in
+  the core names both paths in that order. `sdlc/PROFILE.md` now ships as a blank template, and
+  this repository's own filled profile lives at `.sdlc/PROFILE.md`, with `REPO_PATH` derived (the
+  first entry of `git worktree list`) instead of an absolute path. The verify and audit lanes lose
+  the paragraphs that pointed at this repository's `verifier` / `security-executor` agents; two
+  new optional keys, `VERIFY_STANCE` and `AUDIT_STANCE`, carry such a stance instead. The
+  gh-issue binding, the adoption guide and the gh-issue and ado-pbi examples now give `SDLC_CLI`
+  pinned to the main checkout (`<REPO_PATH>/…`). The meta-drift guard
+  gains rule 9 (no machine path or `.github/` path under `sdlc/`, and a blank template when an
+  instance profile exists) and extends rule 8 (an instance profile names no key the template
+  lacks and binds every required key) and rule 2 (`proj-*` names in the instance profile).
 
 ### Porting notes
 
@@ -74,6 +86,10 @@ convention are in
   override (#36). Other bindings are unchanged. New optional keys `PASS_TOKEN_CAP`,
   `PASS_DURATION_CAP_MIN` and `CYCLE_TOKEN_CAP` (#18); unbound, that cap is not applied.
   Attended runbook (#70): none; `sdlc/attended.md` uses existing keys only.
+  Instance layer (#86): new optional keys `VERIFY_STANCE` and `AUDIT_STANCE`; unbound, the
+  clause is skipped. The profile may live at `.sdlc/PROFILE.md`, which takes precedence over
+  `sdlc/PROFILE.md`. `REPO_PATH` and `SDLC_CLI` may be bound to a derivation rule; the
+  dispatcher, or whoever fills a pasted prompt, writes the resolved literal path.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -90,6 +106,10 @@ convention are in
   Shipped marker (#61): ship's terminal ADVANCE also adds `sdlc:shipped`; Step 0b skips a
   stage-less issue that carries it; the core README and the bindings contract name the marker
   for collapsed-tail bindings.
+  Instance layer (#86): every read instruction resolves the profile (`.sdlc/PROFILE.md`, else
+  `sdlc/PROFILE.md`); verify applies `<VERIFY_STANCE>` and audit `<AUDIT_STANCE>` inline in
+  place of the removed repo-specific paragraphs; the dispatcher resolves a derived key once per
+  cycle and inlines the literal value in each worker prompt.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -146,6 +166,7 @@ convention are in
   (…)`, a non-conforming one with `worktree: branch "<branch>" does not match <type>/<N>-<slug>
   for #<N>`, both before any fetch or `worktree add`, with a `next:` naming the form. New export
   `isIssueBranch(name, issue)`, which `emit`'s CONTINUE `sdlc:head` lookup now shares.
+  Instance layer (#86): none; the CLI is unchanged.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -179,7 +200,11 @@ convention are in
   the default branch. Attended runbook (#70): not breaking; forks copy one new core file,
   `sdlc/attended.md`. Worktree branch (#83): not breaking for the lane prompts, which name the
   branch; a fork script that calls `sdlc worktree <N>` without a branch, or with one off the
-  `<type>/<N>-<slug>` convention, must now pass a conforming one.
+  `<type>/<N>-<slug>` convention, must now pass a conforming one. Instance layer (#86): not
+  breaking; with no `.sdlc/PROFILE.md`, a filled `sdlc/PROFILE.md` is still the profile. Do not
+  overwrite a filled `sdlc/PROFILE.md` with the blank template on sync; move it to
+  `.sdlc/PROFILE.md` first if you want the whole tree to sync verbatim. A fork that kept the old
+  verify/audit paragraphs and wants that stance binds `VERIFY_STANCE` / `AUDIT_STANCE`.
 
 ## v0.1.0
 

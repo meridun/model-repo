@@ -127,10 +127,11 @@ unblocks dependents from edge state on the next cycle.
 ## 8. Deterministic core — `sdlc.mjs`
 
 [`sdlc.mjs`](sdlc.mjs) (plain Node, zero dependencies) is the reference CLI; `<SDLC_CLI>` =
-`node sdlc/bindings/gh-issue/sdlc.mjs`, written `sdlc …` below. It owns every row marked **CLI**
-in the table: transition validation against the stage graph, the claim-verify race check, the
-emit marker + label math, the wip gate and maintenance lock, the edge-based eligibility gate and
-derived readiness labels, the author-trust gate (§3), the trust-filtered issue thread, the
+`node <REPO_PATH>/sdlc/bindings/gh-issue/sdlc.mjs` (pinned to the main checkout, so a worker in an
+issue worktree never runs its branch's copy), written `sdlc …` below. It owns every row marked
+**CLI** in the table: transition validation against the stage graph, the claim-verify race check,
+the emit marker + label math, the wip gate and maintenance lock, the edge-based eligibility gate
+and derived readiness labels, the author-trust gate (§3), the trust-filtered issue thread, the
 close-sweep work-list/ack, the progress-stall signals, and the whole `cycle-prep` report. Adapt
 the constants at its top (`DEFAULT_BRANCH`, `PROD_BRANCH`, `worktreeRootFor`, and the
 progress-stall thresholds `NO_PROGRESS_CONTINUE_LIMIT`, `REPEATED_CLASS_LIMIT`,

@@ -24,8 +24,8 @@ Prior work first: a clean audit report that already exists — even for the curr
 evidence, not a pass. Re-audit (README WORK, *Existing work is evidence, not proof*) and note in the
 emit body where the new result agrees or disagrees with it. Then:
 
-Apply the `security-executor` role's checklist **inline**, adversarially (see
-`.github/agents/security-executor.agent.md`). Never spawn it.
+Apply `<AUDIT_STANCE>` **inline**, adversarially. Never spawn or delegate it. Skip this when
+`<AUDIT_STANCE>` is unbound.
 
 - **Fetch build's branch** (`<type>/<issue#>-<slug>`, named in verify's ADVANCE comment) and diff it
   against `origin/<DEFAULT_BRANCH>` (fetch first — the diff must be against current

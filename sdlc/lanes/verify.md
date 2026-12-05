@@ -23,9 +23,8 @@ Prior work first: a verify report that already exists — even a green one for t
 evidence, not a pass. Run the verification again (README WORK, *Existing work is evidence, not
 proof*) and note in the emit body where the new result agrees or disagrees with it. Then:
 
-Apply the `verifier` role's adversarial stance **inline** (you are fresh context relative to the
-build worker — that's the point; see `.github/agents/verifier.agent.md` for the checklist). Never
-spawn it.
+Apply `<VERIFY_STANCE>` **inline** (you are fresh context relative to the build worker — that's
+the point). Never spawn or delegate it. Skip this when `<VERIFY_STANCE>` is unbound.
 
 - **Enter the issue's worktree** on build's branch (`<type>/<issue#>-<slug>`, named in build's ADVANCE
   comment) — `<WORKTREE_ROOT>/<issue#>`, create from the pushed branch if missing — and pull latest.
