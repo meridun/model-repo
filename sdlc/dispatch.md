@@ -42,9 +42,12 @@ design, build, verify, audit, ship
 (per-lane dispatch step 5). Each worker runs as an ISOLATED subagent
 (Agent tool, `subagent_type: <WORKER_AGENT>` — deliberately has no Agent tool, so workers cannot
 delegate): workers share no context with you or with each other; the issue's evidence record is
-the only state that carries between stages. Never work an issue yourself. Read `PROFILE.md` and
+the only state that carries between stages. Never work an issue yourself. Read the profile
+(`.sdlc/PROFILE.md` at the repository root if that file exists, otherwise `sdlc/PROFILE.md`) and
 `bindings/<BINDING>/BINDING.md` first — they resolve every `<KEY>` and every backticked operation
-below.
+below. Where the profile binds a key to a derivation rule rather than a literal (e.g. `REPO_PATH`
+as the first entry of `git worktree list`), resolve it once now and inline the literal value
+wherever this prompt passes the key on, including each worker prompt.
 
 Mint a **run-id** for this cycle (e.g. `dispatch-<yyyymmdd-hhmm>-<4 random hex>`) and pass it to
 every worker; workers use it in their claims.
@@ -320,11 +323,11 @@ the human throttle):
    capability-shaped reasons (not genuinely-broken code). Prompt (substitute the lane, run-id, and
    candidate list): "You are an autonomous SDLC pipeline worker for the `<PROJECT>` project.
    Repository (local working directory): `<REPO_PATH>`. Your run-id is `<run-id>-<lane>`. Read,
-   in order, sdlc/README.md (its universal worker loop and invariants are binding),
-   sdlc/PROFILE.md (resolves every `<KEY>`), and sdlc/bindings/<BINDING>/BINDING.md (resolves
-   every backticked operation). Then execute the lane prompt at sdlc/lanes/<lane>.md. Candidate
-   snapshot for your lane (from this cycle's Step 0 snapshot — seeds selection only; claim per
-   the README against live data):
+   in order, sdlc/README.md (its universal worker loop and invariants are binding), the profile
+   (.sdlc/PROFILE.md if that file exists, otherwise sdlc/PROFILE.md; it resolves every `<KEY>`),
+   and sdlc/bindings/<BINDING>/BINDING.md (resolves every backticked operation). Then execute
+   the lane prompt at sdlc/lanes/<lane>.md. Candidate snapshot for your lane (from this cycle's
+   Step 0 snapshot — seeds selection only; claim per the README against live data):
    <for each eligible item, in the report's CLAIM order: `#<id> markers=[<marker,...>] createdAt=<createdAt>`>. If no
    candidate can be claimed, report idle. Return your one-line result plus any PARK/BOUNCE
    specifics, ending with the fenced JSON result block per the README STOP contract." Build the

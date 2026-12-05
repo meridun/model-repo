@@ -10,10 +10,11 @@ This is the *why* behind the prompts. Read it once; the prompts are self-contain
 > and re-sync per [proj-upstream-sync](../.github/skills/proj-upstream-sync/SKILL.md):
 > diff `sdlc/`, `test/`, `.github/agents/sdlc-worker.agent.md`, `docs/Development_AgenticSDLC.md`
 > and `docs/Development_Sdlc*.md`. Local conventions of this copy: `PROD_BRANCH=main` in
-> `sdlc/bindings/gh-issue/sdlc.mjs` and the profile; the `proj-doc-tiers` skill name in
-> `sdlc/lanes/ship.md`; the `verifier` / `security-executor` stances inlined in
-> `sdlc/lanes/verify.md` / `audit.md` (declared in `sdlc/PROFILE.md` § Known deviations); CI in
-> `.github/workflows/ci.yml` targets `dev`/`main`.
+> `sdlc/bindings/gh-issue/sdlc.mjs` and the profile; in this repo's profile, `.sdlc/PROFILE.md`
+> (`sdlc/PROFILE.md` is the blank template), the `proj-doc-tiers` skill name bound as `DOCS_SKILL`
+> (which `sdlc/lanes/ship.md` reads as `<DOCS_SKILL>`) and the `verifier` / `security-executor`
+> stances bound as `VERIFY_STANCE` / `AUDIT_STANCE`; CI in `.github/workflows/ci.yml` targets
+> `dev`/`main`.
 
 > **Port record:** prompt refinements, bounce summary, and helper tests ported from
 > [meridun/IsekaiOnline](https://github.com/meridun/IsekaiOnline) **78492873f** (2026-09-07).

@@ -58,7 +58,7 @@ substantive improvement (or a bug fix) is a port candidate.
 | Caveman mode hook | `## Caveman mode` in L1 (canonical), `.claude/settings.json` (`UserPromptSubmit`), rule 4 of `scripts/check-meta-drift.mjs`, `test/meta-drift.test.mjs` | Claude Code (hook); L1 alone for Copilot | L1 section alone (no hook) | originated here; no external dependency — see `docs/Development_TokenTools.md` |
 | graphify nudge hook | `.claude/hooks/graphify-nudge.py`, `.claude/settings.json` (`PreToolUse`), `docs/Development_TokenTools.md` | Claude Code; graphify installed | doc alone (vtk notes) | originated here; graphify itself is external; vtk notes pinned to [meridun/vtk](https://github.com/meridun/vtk) **fc4b1a5** in `docs/Development_TokenTools.md` |
 | Role-based model routing | `.github/agents/*.agent.md` (except `sdlc-worker`), `## Orchestration` in L1, `docs/Development_ModelRouting.md` | config sync (or hand-copy agents to `.claude/agents/`) | any subset of roles; policy section without agents | pilotfish **v1.1.2** — pin in `docs/Development_ModelRouting.md` |
-| Agentic SDLC pipeline | `sdlc/` (core `README.md` + `lanes/` + `dispatch.md` + `focus.md` + `attended.md`; `bindings/gh-issue/` with the reference CLI `sdlc.mjs` and `labels.md`; `bindings/ado-feature/`, `bindings/ado-pbi/`; `PROFILE.md`; `tools/` lint ratchet), `test/sdlc.test.mjs`, `test/check-lint-baseline.test.mjs`, `.github/agents/sdlc-worker.agent.md`, `.github/workflows/ci.yml`, `docs/Development_AgenticSDLC.md`, `docs/Development_Sdlc*.md` | `gh` ≥ 2.86 + GitHub Issues (native dependency edges); Node for the CLI and ratchet only | three layers per `Development_SdlcComposability.md`: normative spec docs only → + core prompts and binding → + reference CLI; individual lanes; the lint ratchet (`sdlc/tools/`) alone. Azure DevOps bindings (`bindings/ado-feature`, `bindings/ado-pbi`) with worked profiles in `docs/Development_SdlcProfileExample_Ado*.md` | **canonical here** — seeded from meridun/agentic-sdlc 34b769e (2026-09-05, retired); prompt refinements ported from meridun/IsekaiOnline 122df3187 (2026-09-29) |
+| Agentic SDLC pipeline | `sdlc/` (core `README.md` + `lanes/` + `dispatch.md` + `focus.md` + `attended.md`; `bindings/gh-issue/` with the reference CLI `sdlc.mjs` and `labels.md`; `bindings/ado-feature/`, `bindings/ado-pbi/`; the blank `PROFILE.md` template; `tools/` lint ratchet), `.sdlc/PROFILE.md` (this repo's filled profile), `test/sdlc.test.mjs`, `test/check-lint-baseline.test.mjs`, `.github/agents/sdlc-worker.agent.md`, `.github/workflows/ci.yml`, `docs/Development_AgenticSDLC.md`, `docs/Development_Sdlc*.md` | `gh` ≥ 2.86 + GitHub Issues (native dependency edges); Node for the CLI and ratchet only | three layers per `Development_SdlcComposability.md`: normative spec docs only → + core prompts and binding → + reference CLI; individual lanes; the lint ratchet (`sdlc/tools/`) alone. Azure DevOps bindings (`bindings/ado-feature`, `bindings/ado-pbi`) with worked profiles in `docs/Development_SdlcProfileExample_Ado*.md` | **canonical here** — seeded from meridun/agentic-sdlc 34b769e (2026-09-05, retired); prompt refinements ported from meridun/IsekaiOnline 122df3187 (2026-09-29) |
 | Upstream sync procedure | `.github/skills/proj-upstream-sync/` | — | — | originated here |
 
 ## Known downstreams
@@ -93,9 +93,10 @@ Generating a repo from this template gives you every component above:
 4. **Agentic SDLC setup** — an issue-driven pipeline (`intake → design → queued → build →
    verify → audit → ship`) shipped as one copyable `sdlc/` tree: core prompts (`README.md`,
    `lanes/`, `dispatch.md`) that are never edited, a `gh-issue` binding carrying the deterministic
-   `sdlc` CLI (`sdlc/bindings/gh-issue/sdlc.mjs`) and label taxonomy, a `PROFILE.md` that holds
-   every `<KEY>`, and an isolated `sdlc-worker` agent. Fill `sdlc/PROFILE.md` per
-   `docs/Development_SdlcAdoption.md` before scheduling it.
+   `sdlc` CLI (`sdlc/bindings/gh-issue/sdlc.mjs`) and label taxonomy, a blank `PROFILE.md`
+   template that lists every `<KEY>`, and an isolated `sdlc-worker` agent. Fill the profile, in
+   place or as `.sdlc/PROFILE.md` at the repository root, per `docs/Development_SdlcAdoption.md`
+   before scheduling it. This repository's own filled profile is `.sdlc/PROFILE.md`.
 
 ### Quick start
 

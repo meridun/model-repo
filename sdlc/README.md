@@ -8,7 +8,7 @@ home and everything tracker-, topology-, or project-specific lives in a file you
 |---|---|---|
 | **Core** — the universal worker loop, the lane prompts, the dispatcher protocol | this `README.md`, `lanes/*.md`, `dispatch.md` | nobody, on adoption — port fixes upstream instead |
 | **Binding** — how the abstract tracker/code-host operations are performed on one substrate | `bindings/<name>/BINDING.md` (+ that binding's deterministic core, if any) | nobody, on adoption — pick one; declare deviations in the profile |
-| **Profile** — this project's bindings: which binding, every `<KEY>`, the variation points, known deviations | `PROFILE.md` | **you** — the only file adoption fills |
+| **Profile** — this project's bindings: which binding, every `<KEY>`, the variation points, known deviations | `.sdlc/PROFILE.md` at the repository root when it exists, otherwise `PROFILE.md` here (the shipped blank template) | **you** — the only file adoption fills |
 
 Core text never names a tracker command. Where the core needs the tracker or code host it names
 an **abstract operation** in backticks — `claim`, `emit`, `dep-edge`, `dup-search`, … — and the
@@ -17,17 +17,26 @@ ritual). The contract every binding must fill is [`bindings/README.md`](bindings
 
 > **Resolution rules (binding on every reader).**
 >
+> - **The profile** is `.sdlc/PROFILE.md` at the repository root when that file exists,
+>   otherwise `sdlc/PROFILE.md`. "`PROFILE.md`" and "the profile" anywhere in this tree mean the
+>   file this rule resolves to; where `.sdlc/PROFILE.md` exists, `sdlc/PROFILE.md` is only the
+>   blank template and is never read for values.
 > - `<KEY>` — anything in angle brackets is a **profile key**; its value is the matching row of
->   `PROFILE.md` § Keys. Prompts are not edited to fill them (a fork *may* inline-substitute; the
->   profile stays authoritative either way). An unbound optional key means *the step it gates is
->   skipped, not improvised.*
+>   the profile's § Keys. Prompts are not edited to fill them (a fork *may* inline-substitute; the
+>   profile stays authoritative either way). A key bound to a derivation rule rather than a literal
+>   (e.g. a path read from `git worktree list`) is resolved by applying the rule; the dispatcher
+>   resolves it once per cycle and inlines the literal value in each worker prompt, and whoever
+>   fills a pasted or registered prompt (`dispatch.md`, `focus.md`, `attended.md`) writes the
+>   literal value too — for a derived `REPO_PATH`, the main checkout's path. An unbound optional
+>   key means *the step it gates is skipped, not improvised.*
 > - `` `op` `` — an abstract operation; its concrete form is the matching row of the bound
 >   binding's `BINDING.md` (`<BINDING>` names it). CLI-first: when the binding ships a
 >   deterministic core, use its one-shot for the op and never re-derive the state math by hand.
 >   `sdlc …` anywhere in this tree means `<SDLC_CLI> …`.
-> - **Read order for a worker:** this README → `PROFILE.md` → `bindings/<BINDING>/BINDING.md` →
->   `lanes/<lane>.md`. The dispatcher reads the same three, then `dispatch.md`; a focused run
->   adds `focus.md`, and an attended session adds `focus.md` then `attended.md`.
+> - **Read order for a worker:** this README → the profile (`.sdlc/PROFILE.md` if it exists, else
+>   `sdlc/PROFILE.md`) → `bindings/<BINDING>/BINDING.md` → `lanes/<lane>.md`. The dispatcher
+>   reads the same three, then `dispatch.md`; a focused run adds `focus.md`, and an attended
+>   session adds `focus.md` then `attended.md`.
 > - **"Issue"** in this tree means *the work item the binding designates as the pipeline's unit*
 >   — a GitHub issue, an ADO Feature, an ADO PBI. `#<n>` / `<issue#>` is its identifier in
 >   whatever form the binding gives it.
@@ -372,7 +381,7 @@ literal prefix `[NEEDS CLARIFICATION:` **in plain prose**, not a judgment each l
 
 | File | Stage | Notes |
 |---|---|---|
-| [`PROFILE.md`](PROFILE.md) | — | **the one file adoption fills**: binding choice, every `<KEY>`, variation points, deviations |
+| [`PROFILE.md`](PROFILE.md) | — | the profile template — **the one file adoption fills**, in place or as `.sdlc/PROFILE.md` at the repository root (which then takes precedence): binding choice, every `<KEY>`, variation points, deviations |
 | [`bindings/`](bindings/README.md) | — | the operation contract + one directory per substrate (`gh-issue`, `ado-feature`, `ado-pbi`) |
 | [`dispatch.md`](dispatch.md) | *(dispatcher — runs every lane)* | scheduled task; git/worktree maintenance + per-lane fan-out |
 | [`focus.md`](focus.md) | *(dispatcher — one cycle filtered to one issue)* | manual, on request; a thin delta over `dispatch.md` |

@@ -174,7 +174,8 @@ You are the **attended SDLC dispatcher** for the `<PROJECT>` project.
 
 Repository (local working directory): `<REPO_PATH>`
 
-Read `sdlc/README.md`, `sdlc/PROFILE.md`, `sdlc/bindings/<BINDING>/BINDING.md`,
+Read `sdlc/README.md`, the profile (`.sdlc/PROFILE.md` if that file exists, otherwise
+`sdlc/PROFILE.md`), `sdlc/bindings/<BINDING>/BINDING.md`,
 `sdlc/dispatch.md`, `sdlc/focus.md`, then `sdlc/attended.md`, which is binding in full. Do the
 session-start check and report it. Then: **<run a maintenance cycle | un-hold #<N> and run it
 through the pipeline | build #<N> by hand>**.
