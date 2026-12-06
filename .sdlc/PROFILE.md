@@ -67,7 +67,7 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 - **VP2 topology:** single repo.
 - **VP3 modules:** design UX track **off** (`DESIGN_ARTIFACTS` unbound — spec track only); PSI
   lane **off**; lessons loop **on** (`LESSONS_DIR` bound).
-- **VP4 dispatcher:** trigger is **a scheduled task** (`sdlc-dispatch`, every 2 hours, one
+- **VP4 dispatcher:** trigger is **a scheduled task** (`sdlc-dispatch`, hourly, one
   `dispatch.md` cycle per run), plus manual focused runs (`focus.md`) under `attended.md`. Work
   is released by hand: the owner files issues with `sdlc:hold` and removes the hold one issue at
   a time, worker discoveries arrive held, and an untrusted author's issue stays parked until a
