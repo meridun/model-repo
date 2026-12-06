@@ -151,9 +151,10 @@ number,title,headRefName,mergeable,reviewDecision,isDraft,files`; `pr-state <bra
 <branch>` with `Closes #<n>` in the body. A merged PR auto-closes the issue; the dispatcher's gate
 unblocks dependents from edge state on the next cycle.
 
-**Issue branch.** An issue's branch is the one remote branch named `<type>/<n>-<slug>`
-(`isIssueBranch`), not counting design's `docs/<n>-design`; with zero or several such branches
-it is unreadable, never guessed. Every reader applies this one rule: `emit`'s audited-head check
+**Issue branch.** An issue's branch is the one remote branch named `<type>/<n>-<slug>` in
+lower-case (`isIssueBranch`; the full rule is in §8), not counting design's `docs/<n>-design`;
+with zero or several such branches it is unreadable, never guessed. Every reader applies this one
+rule: `emit`'s audited-head check
 on an ADVANCE from `stage:audit` (unreadable → refused) and its CONTINUE `sdlc:head` line
 (unreadable → `sdlc:head unknown`); `post-check`'s `remote-head` (zero → `unavailable`, several
 → `fail`) and `ship-evidence` (zero or several → `unavailable`). The lanes keep exactly one such
@@ -196,10 +197,22 @@ worktree, so the CLI follows it — `worktree` creates under that wrong root and
 nothing, removing nothing outside `<root>/<N>`.
 `sdlc worktree <N> <branch>` takes only a canonical issue number (positive, no leading zeros) and
 a branch named `<type>/<N>-<slug>` for that `<N>`, and creates `<WORKTREE_ROOT>/<N>` on it
-(reusing the local branch if it exists, else cutting it off `origin/<DEFAULT_BRANCH>`). A missing
-or non-conforming branch is refused before any fetch or `worktree add`; there is no default
-branch. `sdlc worktree-sweep` considers a worktree only when its resolved path is
-exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
+(reusing the local branch if it exists, else cutting it off `origin/<DEFAULT_BRANCH>`). The name
+is lower-case ASCII only: `<type>` and `<slug>` each start with a letter or digit, then
+`[a-z0-9._-]*` (on a case-insensitive filesystem `FIX/17-x` and `fix/17-x` share one ref path).
+It must also pass git's ref rules: no `..`, and no part ending `.lock` or `.`. A missing or
+non-conforming branch is refused before any git call; there is no default branch. Before any
+fetch it reads `git worktree list --porcelain`. A repeat call on a tree already registered on
+that branch, whose directory exists, is a no-op (`worktree: <path> (branch <b>) already present
+— nothing to do`). Each of these is a refusal with a `next:` line, never a git failure: a
+registered tree whose directory is missing (`git worktree prune`), a tree on another branch or
+detached, the branch already checked out in another worktree (compared case-folded; a lost
+claim race), an existing path that is not a registered worktree, and an unreadable list.
+`sdlc git-maint` reads the same list after the default-branch update. Neither prune pass
+deletes a branch whose case-folded name matches a branch checked out in any worktree, the
+current branch, or the default or prod branch. When the list can't be read it prunes nothing
+(`pruned: skipped (worktree list unavailable — …)`). `sdlc worktree-sweep` considers a worktree
+only when its resolved path is exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
 checkout), compared case-insensitively on Windows and exactly elsewhere.
 
 ## 9. Operation table
