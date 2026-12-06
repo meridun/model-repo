@@ -152,8 +152,9 @@ number,title,headRefName,mergeable,reviewDecision,isDraft,files`; `pr-state <bra
 unblocks dependents from edge state on the next cycle.
 
 **Issue branch.** An issue's branch is the one remote branch named `<type>/<n>-<slug>` in
-lower-case (`isIssueBranch`; the full rule is in §8), not counting design's `docs/<n>-design`; with zero or several such branches
-it is unreadable, never guessed. Every reader applies this one rule: `emit`'s audited-head check
+lower-case (`isIssueBranch`; the full rule is in §8), not counting design's `docs/<n>-design`;
+with zero or several such branches it is unreadable, never guessed. Every reader applies this one
+rule: `emit`'s audited-head check
 on an ADVANCE from `stage:audit` (unreadable → refused) and its CONTINUE `sdlc:head` line
 (unreadable → `sdlc:head unknown`); `post-check`'s `remote-head` (zero → `unavailable`, several
 → `fail`) and `ship-evidence` (zero or several → `unavailable`). The lanes keep exactly one such
@@ -210,8 +211,8 @@ claim race), an existing path that is not a registered worktree, and an unreadab
 `sdlc git-maint` reads the same list after the default-branch update. Neither prune pass
 deletes a branch whose case-folded name matches a branch checked out in any worktree, the
 current branch, or the default or prod branch. When the list can't be read it prunes nothing
-(`pruned: skipped (worktree list unavailable — …)`). `sdlc worktree-sweep` considers a worktree only when its resolved path is
-exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
+(`pruned: skipped (worktree list unavailable — …)`). `sdlc worktree-sweep` considers a worktree
+only when its resolved path is exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
 checkout), compared case-insensitively on Windows and exactly elsewhere.
 
 ## 9. Operation table
