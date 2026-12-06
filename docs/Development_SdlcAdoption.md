@@ -501,6 +501,18 @@ a re-sync overwrite the whole tree, `sdlc/PROFILE.md` included. Two new optional
 A fork that kept upstream's old verify/audit paragraphs naming the `verifier` /
 `security-executor` role agents loses them on the next sync unless it binds the two keys.
 
+**One issue-branch rule (#100).** A change a fork must act on. Every reader of the issue branch
+takes the one remote `<type>/<issue#>-<slug>` branch, not counting `docs/<issue#>-design`; zero or
+several is unreadable. Build no longer adopts an off-pattern branch as-is: it cuts a conforming
+branch at the adopted branch's tip, pushes it, and PARKs when several conforming branches exist.
+Verify's no-branch fallback now cuts a `test/<issue#>-<slug>` host branch with an empty marker
+commit, audit passes the host head as the audited SHA, and ship works on the host branch and PARKs
+when nothing shippable remains. In the `gh-issue` core, post-check `remote-head` now fails on
+several conforming branches (it used to pass if the reported head matched any one) and fails when
+the reported head equals only the design branch's head; zero branches stays `unavailable`. A fork
+re-copies the five lane prompts, `BINDING.md` and `sdlc.mjs`; the `ado-feature` and `ado-pbi`
+bindings apply the same rule by hand. `emit` is unchanged.
+
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
 or updates its line in its port-back PR, so a port-back shows where an improvement came from.

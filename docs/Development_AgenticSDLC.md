@@ -283,14 +283,20 @@ docs branch. The implementation branch is cut afterward, so it already contains 
 Design-exempt items (no design artifacts) simply get their first branch at build. Intake never
 branches because it never commits.
 
-**Items built _outside_ the pipeline have no branch — workers fall back to `<DEFAULT_BRANCH>`.**
+**Items built _outside_ the pipeline have no branch — verify cuts a host branch.**
 Work that was implemented and merged by hand before the pipeline ever saw it enters at intake and
 routes to the earliest lane whose artifact is genuinely missing (floor `stage:verify`), but there
 is no feature branch for the downstream workers to check out. Each carries a **no-branch
-fallback**: verify validates against `<DEFAULT_BRANCH>` and names the introducing commit; audit
-reconstructs the isolated change diff from that commit, scoped to the issue's files; ship cuts a
-fresh branch carrying only the still-missing artifacts (docs fan-out plus any test the earlier
-stages left uncommitted) for a docs/tests-only `Closes #<issue>` PR.
+fallback**, and every reader of the issue branch (`emit`, `post-check`) takes the one remote
+`<type>/<issue#>-<slug>` branch, so verify cuts a **host branch** `test/<issue#>-<slug>` off
+`<DEFAULT_BRANCH>`, makes an empty marker commit (so maintenance does not prune it as merged) and
+pushes it. Verify validates there and names the introducing commits; any test it writes is
+committed to the host branch; audit reviews the introducing commits plus the host branch's diff and
+passes the host head as the audited SHA; ship works on the same branch, with no fresh cut, for a
+docs/tests-only `Closes #<issue>` PR. When nothing shippable remains after the docs fan-out, ship
+opens no PR and PARKs with the evidence so a human can close the issue. A pre-existing branch off
+the `<type>/<issue#>-<slug>` pattern is not adopted as-is: build cuts a conforming branch at its
+tip and continues there.
 
 ## Why the issue thread is the only state
 

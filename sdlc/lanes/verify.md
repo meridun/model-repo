@@ -34,9 +34,16 @@ the point). Never spawn or delegate it. Skip this when `<VERIFY_STANCE>` is unbo
   report — that re-validation is intended. Push a clean merge before you run anything, so the
   SHA your report records exists on `origin`.
   - **No-branch fallback** (built outside the pipeline, already on `<DEFAULT_BRANCH>`): validate on
-    `<DEFAULT_BRANCH>`; identify the introducing commits (`git log -S`/`--grep`, or the files the
-    issue names) and name them in your report so audit can isolate the same diff. Any new test then
-    has no branch home — flag it for ship.
+    a **host branch** so audit and ship have exactly one issue branch to read. If exactly one
+    `<type>/<issue#>-<slug>` branch already exists on `origin`, reuse it; otherwise cut
+    `test/<issue#>-<slug>` off `origin/<DEFAULT_BRANCH>` with its worktree (gh-issue:
+    `sdlc worktree <issue#> test/<issue#>-<slug>`). On a freshly cut host branch, first make an
+    empty marker commit — `git commit --allow-empty -m "chore(<issue#>): host branch for verifying
+    already-merged work"` — so its tip is not an ancestor of `<DEFAULT_BRANCH>` (maintenance
+    would otherwise prune it as merged), then push it before you run anything. Identify the
+    introducing commits (`git log -S`/`--grep`, or the files the issue names) and name them in
+    your report so audit can isolate the same diff. Any test you write is committed to the host
+    branch and pushed; your report's SHA is the host branch head.
 - **Run the full suite yourself** — `<FULL_SUITE_CMD>` (not just the targeted files build ran; the
   point here is to catch regressions build's narrow run couldn't see), plus `<LINT_CMD>` (where
   bound to the ratchet: `<LINT_RATCHET_CMD>` passes **and** the branch's touched
@@ -103,7 +110,8 @@ the point). Never spawn or delegate it. Skip this when `<VERIFY_STANCE>` is unbo
     build** (failure class: missing red evidence).
   - **A behavior-changing criterion with no test at all and no stated exemption is a BOUNCE →
     build**, ledger or no ledger — except on the no-branch fallback, where build has no branch
-    to add it to: there verify writes the missing test itself and flags it for ship, as above.
+    to add it to: there verify writes the missing test itself and commits it to the host branch,
+    as above.
   - **No ledger at all** is grandfathered only when the item provably predates the rule or
     never passed through build: there is **no build ADVANCE comment** (built outside the
     pipeline), or build's newest ADVANCE comment has **neither** a baseline section **nor** a
@@ -204,6 +212,6 @@ against the remote.
   look first. Evidence that the work already shipped (merged PR) → PARK with the evidence for a
   human to close.
 - **Reuse build's `feat/<issue>` branch** for new tests; don't cut a new one. (Exception: the
-  no-branch fallback — an item built outside the pipeline is verified on `<DEFAULT_BRANCH>`, and its
-  new specs are handed to ship for a home.)
+  no-branch fallback — an item built outside the pipeline is verified on a host branch verify
+  cuts, `test/<issue>-<slug>`, and its new specs land there.)
 - Honors the universal worker loop in [`../README.md`](../README.md).

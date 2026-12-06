@@ -2616,20 +2616,34 @@ export function issueBranchHeads(lsRemoteOut, issue) {
 }
 
 /**
- * Check 3: the head a worker reported is the remote head of one of the
- * issue's branches (`sha` a prefix of it). No issue branch on the remote →
- * unavailable. Pure.
+ * The issue branch (#100): the one remote branch named `<type>/<issue>-<slug>`,
+ * design's `docs/<issue>-design` excluded. Exactly one → `{ branch, sha }`;
+ * zero or several → `{ count }` (unreadable — never a guess). The rule
+ * `fetchBranchHead` applies to `gh api` output, over `git ls-remote --heads`
+ * output. Pure.
+ */
+export function soleIssueBranch(lsRemoteOut, issue) {
+  const heads = issueBranchHeads(lsRemoteOut, issue)
+    .filter((h) => h.branch !== `docs/${Number(issue)}-design`);
+  return heads.length === 1 ? { ...heads[0] } : { count: heads.length };
+}
+
+/**
+ * Check 3: the head a worker reported is the remote head of the issue branch
+ * (`soleIssueBranch`; `sha` a prefix of it). No issue branch on the remote →
+ * unavailable; several → fail (the lanes keep exactly one). Pure.
  */
 export function matchRemoteHead(lsRemoteOut, issue, sha) {
-  const heads = issueBranchHeads(lsRemoteOut, issue);
-  if (!heads.length) return { result: 'unavailable', detail: 'no issue branch on origin' };
+  const sole = soleIssueBranch(lsRemoteOut, issue);
+  if (sole.count === 0) return { result: 'unavailable', detail: 'no issue branch on origin' };
+  if (sole.count) return { result: 'fail', detail: `${sole.count} issue branches on origin` };
   const want = String(sha ?? '').toLowerCase();
-  const hit = POST_CHECK_SHA.test(want) ? heads.find((h) => h.sha.startsWith(want)) : null;
-  if (hit) return { result: 'pass', detail: `remote head of ${hit.branch}` };
+  if (POST_CHECK_SHA.test(want) && sole.sha.startsWith(want)) {
+    return { result: 'pass', detail: `remote head of ${sole.branch}` };
+  }
   return {
     result: 'fail',
-    detail: `reported head ${want.slice(0, 7)} is not the remote head of `
-      + heads.map((h) => h.branch).join(', '),
+    detail: `reported head ${want.slice(0, 7)} is not the remote head of ${sole.branch}`,
   };
 }
 
@@ -4484,10 +4498,9 @@ function runShipEvidence({ gh, gitm, issue, labels, comments, auditedFlag, docPa
   if (!docPaths.length) missing.push('no --doc-path');
   let branch = null;
   try {
-    const heads = issueBranchHeads(gitm(['ls-remote', '--heads', 'origin']), issue)
-      .filter((h) => h.branch !== `docs/${Number(issue)}-design`);
-    if (heads.length === 1) branch = heads[0].branch;
-    else missing.push(`${heads.length} issue branches on origin`);
+    const sole = soleIssueBranch(gitm(['ls-remote', '--heads', 'origin']), issue);
+    if (sole.branch) branch = sole.branch;
+    else missing.push(`${sole.count} issue branches on origin`);
   } catch {
     missing.push('ls-remote failed');
   }
