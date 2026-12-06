@@ -64,6 +64,7 @@ import {
   worktreeRootFor,
   issueWorktreePath,
   planWorktreeSweep,
+  isLandedByAncestry,
   unlinkWorktreeRootLinks,
   linkWorktreeNodeModules,
   classifyStatusForSweep,
@@ -2799,6 +2800,22 @@ describe('worktree-sweep helpers', () => {
     assert.deepEqual(remove[0].strays, ['stray']);
     assert.deepEqual(leave, []);
   });
+
+  it('isLandedByAncestry counts ancestry only for a pushed branch (#101)', () => {
+    const b = 'feat/7-x';
+    const cases = [
+      [{ branch: b, ancestor: false, remoteBranchExists: true, upstream: `refs/remotes/origin/${b}` }, false],
+      [{ branch: b, ancestor: true, remoteBranchExists: false, upstream: `refs/remotes/origin/${DEFAULT_BRANCH}` }, false],
+      [{ branch: b, ancestor: true, remoteBranchExists: false, upstream: '' }, false],
+      [{ branch: b, ancestor: true, remoteBranchExists: true, upstream: '' }, true],
+      [{ branch: b, ancestor: true, remoteBranchExists: false, upstream: `refs/remotes/origin/${b}` }, true],
+      [{ branch: b, ancestor: true, remoteBranchExists: false, upstream: `refs/remotes/origin/${b}-other` }, false],
+      [{}, false],
+    ];
+    for (const [input, want] of cases) {
+      assert.equal(isLandedByAncestry(input), want, JSON.stringify(input));
+    }
+  });
 });
 
 describe('unlinkWorktreeRootLinks (#723 — junction-safe sweep)', () => {
@@ -3296,6 +3313,100 @@ describe('runSdlc worktree-sweep', () => {
     const out = logs.join('\n');
     assert.match(out, /LEAVE \/x\/example-repo-wt\/500 \(#500\).*dirty/);
     assert.equal(git.calls.some((c) => c[1] === 'remove'), false);
+  });
+
+  // #101: a branch freshly cut from origin/<DEFAULT_BRANCH> is an ancestor of it,
+  // so ancestry alone must not mark it landed unless the branch was pushed.
+  describe('fresh never-pushed branch (#101)', () => {
+    const one = [
+      'worktree /x/example-repo',
+      'HEAD aaa',
+      `branch refs/heads/${DEFAULT_BRANCH}`,
+      '',
+      'worktree /x/example-repo-wt/641',
+      'HEAD aaa',
+      'branch refs/heads/feat/641',
+    ].join('\n');
+    const REMOTE_REF = 'show-ref --verify --quiet refs/remotes/origin/feat/641';
+    const UPSTREAM = 'for-each-ref --format=%(upstream) refs/heads/feat/641';
+
+    function sweep({ responses = {}, throwKeys = [], prs = '[]', state = 'OPEN' } = {}) {
+      const git = exec({ 'worktree list --porcelain': one, ...responses }, throwKeys);
+      const gh = exec({
+        'pr list --head feat/641 --state merged --json number': prs,
+        'issue view 641 --json state': JSON.stringify({ state }),
+      });
+      const logs = [];
+      runSdlc(['worktree-sweep', '--apply'], { git, gh, log: (m) => logs.push(m), root: '/x/example-repo' });
+      const removed = git.calls.some(
+        (c) => c[0] === 'worktree' && c[1] === 'remove' && c[2] === '/x/example-repo-wt/641',
+      );
+      return { out: logs.join('\n'), removed };
+    }
+
+    it('leaves a clean commit-less tree for an open issue (upstream origin/<DEFAULT_BRANCH>)', () => {
+      const { out, removed } = sweep({
+        responses: { [UPSTREAM]: `refs/remotes/origin/${DEFAULT_BRANCH}\n` },
+        throwKeys: [REMOTE_REF],
+      });
+      assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — active/);
+      assert.equal(removed, false);
+    });
+
+    it('leaves it when the branch has no upstream and the upstream probe fails', () => {
+      const { out, removed } = sweep({ throwKeys: [REMOTE_REF, UPSTREAM] });
+      assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — active/);
+      assert.equal(removed, false);
+    });
+
+    it('still removes the fresh tree once its issue is closed', () => {
+      const { out, removed } = sweep({
+        responses: { [UPSTREAM]: `refs/remotes/origin/${DEFAULT_BRANCH}\n` },
+        throwKeys: [REMOTE_REF],
+        state: 'CLOSED',
+      });
+      assert.match(out, /REMOVE \/x\/example-repo-wt\/641 \(#641\) — issue closed/);
+      assert.equal(removed, true);
+    });
+
+    it('removes an ancestry-merged branch whose remote ref exists', () => {
+      const { out, removed } = sweep();
+      assert.match(out, /REMOVE \/x\/example-repo-wt\/641 \(#641\) — branch gone\/merged/);
+      assert.equal(removed, true);
+    });
+
+    it('removes an ancestry-merged branch whose remote is gone but upstream is same-named', () => {
+      const { out, removed } = sweep({
+        responses: { [UPSTREAM]: 'refs/remotes/origin/feat/641\n' },
+        throwKeys: [REMOTE_REF],
+      });
+      assert.match(out, /REMOVE \/x\/example-repo-wt\/641 \(#641\) — branch gone\/merged/);
+      assert.equal(removed, true);
+    });
+
+    it('removes a never-tracked ancestor branch when its PR is merged', () => {
+      const { out, removed } = sweep({
+        responses: { [UPSTREAM]: `refs/remotes/origin/${DEFAULT_BRANCH}\n` },
+        throwKeys: [REMOTE_REF],
+        prs: '[{"number":9}]',
+      });
+      assert.match(out, /REMOVE \/x\/example-repo-wt\/641 \(#641\) — branch gone\/merged/);
+      assert.equal(removed, true);
+    });
+
+    it('removes a tree whose local branch ref is gone', () => {
+      const { out, removed } = sweep({ throwKeys: ['show-ref --verify --quiet refs/heads/feat/641'] });
+      assert.match(out, /REMOVE \/x\/example-repo-wt\/641 \(#641\) — branch gone\/merged/);
+      assert.equal(removed, true);
+    });
+
+    it('leaves a dirty ancestry-merged tree', () => {
+      const { out, removed } = sweep({
+        responses: { '-C /x/example-repo-wt/641 status --porcelain': ' M a.txt\n' },
+      });
+      assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — dirty/);
+      assert.equal(removed, false);
+    });
   });
 
   it('run from inside an issue worktree, resolves the same root via the main checkout', () => {
