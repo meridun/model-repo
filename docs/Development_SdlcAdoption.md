@@ -311,6 +311,16 @@ Comments by anyone else are never read as pipeline markers or sanctions, and `sd
 withholds their text. Never put `sdlc:vouched` in an issue template. See the binding's
 §3 *Author trust* for what stays exposed.
 
+**A scheduled run is unattended.** No human is there to answer, so what governs it is the prompt
+head of `sdlc/dispatch.md`: the *The dispatcher never* list, the *Unattended runs* rule (never
+ask, never wait; leave human-needed steps for the human and name them in the digest) and the
+*Refused commands* rule (record a command the harness refused, never route around it, carry on
+with the rest). These are prompt rules, not enforcement: nothing in the binding's core checks
+them. After the first cycles, read the digest's `refused:` line; widen a harness permission only
+by your own decision, never because a refusal appeared. If your main checkout carries an expected
+uncommitted change, record it in the profile's VP4 bullet so a digest reader does not take it for
+a fault.
+
 **Dispatcher sizing:** keep the dispatcher itself mid-tier (sonnet-class) even once its steps are
 CLI-scripted — a dispatch failure is systemic (a whole cycle misroutes), not per-issue like a worker
 failure. Consider dropping it to a small model (haiku-class) only after the worktree sweep and
