@@ -133,6 +133,7 @@ import {
   findRunOutcome,
   checkClaimBeforeOutcome,
   matchRemoteHead,
+  soleIssueBranch,
   checkIntakeHeadings,
   matchDocPath,
   classifyShipCommits,
@@ -6537,6 +6538,52 @@ describe('post-pass checks and held findings (#89)', () => {
     it('is unavailable with no issue branch; feat/830-x is not #83', () => {
       assert.equal(matchRemoteHead(`${SHA3}\trefs/heads/feat/830-x\n`, 83, SHA3).result, 'unavailable');
     });
+    it('fails on two conforming branches even when the head matches one of them (#100)', () => {
+      const two = `${SHA1}\trefs/heads/feat/83-a\n${SHA2}\trefs/heads/fix/83-b\n`;
+      assert.deepEqual(matchRemoteHead(two, 83, SHA1), { result: 'fail', detail: '2 issue branches on origin' });
+    });
+    it('excludes the design branch: its head fails naming only the issue branch; alone it is unavailable (#100)', () => {
+      const withDesign = `${SHA3}\trefs/heads/docs/83-design\n${SHA1}\trefs/heads/feat/83-x\n`;
+      assert.deepEqual(matchRemoteHead(withDesign, 83, SHA3), {
+        result: 'fail', detail: 'reported head ccccccc is not the remote head of feat/83-x',
+      });
+      assert.equal(matchRemoteHead(withDesign, 83, SHA1).result, 'pass');
+      assert.deepEqual(matchRemoteHead(`${SHA3}\trefs/heads/docs/83-design\n`, 83, SHA3),
+        { result: 'unavailable', detail: 'no issue branch on origin' });
+    });
+    it('adopted off-pattern branch: alone unavailable; beside its recut, the recut is read (#100)', () => {
+      const adopted = `${SHA2}\trefs/heads/feature/legacy-export\n`;
+      assert.equal(matchRemoteHead(adopted, 83, SHA2).result, 'unavailable');
+      const recut = `${adopted}${SHA2}\trefs/heads/feat/83-x\n`;
+      assert.deepEqual(matchRemoteHead(recut, 83, SHA2), { result: 'pass', detail: 'remote head of feat/83-x' });
+    });
+  });
+
+  describe('soleIssueBranch (#100)', () => {
+    const ref = (sha, name) => `${sha}\trefs/heads/${name}\n`;
+    it('zero gives count 0, one gives the branch, two conforming give count 2', () => {
+      assert.deepEqual(soleIssueBranch(ref(SHA2, 'dev'), 83), { count: 0 });
+      assert.deepEqual(soleIssueBranch(ref(SHA1, 'feat/83-x'), 83), { branch: 'feat/83-x', sha: SHA1 });
+      assert.deepEqual(soleIssueBranch(ref(SHA1, 'feat/83-a') + ref(SHA2, 'fix/83-b'), 83), { count: 2 });
+    });
+    it('excludes docs/<N>-design', () => {
+      assert.deepEqual(soleIssueBranch(ref(SHA3, 'docs/83-design'), 83), { count: 0 });
+      assert.deepEqual(soleIssueBranch(ref(SHA3, 'docs/83-design') + ref(SHA1, 'feat/83-x'), 83),
+        { branch: 'feat/83-x', sha: SHA1 });
+    });
+    it('feat/830-x is not #83; a test/<N>-host branch is accepted as the sole branch', () => {
+      assert.deepEqual(soleIssueBranch(ref(SHA1, 'feat/830-x'), 83), { count: 0 });
+      assert.deepEqual(soleIssueBranch(ref(SHA1, 'test/83-host'), 83), { branch: 'test/83-host', sha: SHA1 });
+    });
+    it('adopted off-pattern branch: alone count 0; beside its recut, the recut', () => {
+      assert.deepEqual(soleIssueBranch(ref(SHA2, 'feature/legacy-export'), 83), { count: 0 });
+      assert.deepEqual(soleIssueBranch(ref(SHA2, 'feature/legacy-export') + ref(SHA2, 'feat/83-x'), 83),
+        { branch: 'feat/83-x', sha: SHA2 });
+    });
+    it('empty or missing input gives count 0', () => {
+      assert.deepEqual(soleIssueBranch('', 83), { count: 0 });
+      assert.deepEqual(soleIssueBranch(undefined, 83), { count: 0 });
+    });
   });
 
   describe('checkIntakeHeadings', () => {
@@ -6736,6 +6783,11 @@ describe('post-pass checks and held findings (#89)', () => {
             /could not read the remote head/);
           assert.deepEqual(writes(gh), []);
         }
+      });
+      it('passes against a sole test/<N>-host branch (#100 no-branch fallback)', () => {
+        const gh = auditGh({ [BRANCHES]: `dev\t${SHA2}\ntest/89-host\t${SHA1}\n` });
+        runSdlc(emitArgs(['--audited-sha', SHA1]), { gh, log: () => {} });
+        assert.equal(posted(gh), `sdlc:emit run-a ADVANCE → stage:ship\nsdlc:head ${SHA1}\n\nok`);
       });
       it('refuses an audit ADVANCE without the flag, with nothing written', () => {
         const gh = auditGh();
@@ -7004,6 +7056,42 @@ describe('post-pass checks and held findings (#89)', () => {
           gh: shipGh({ comments: noAudit }), git, files: files(),
         });
         assert.match(line(c.logs, 'ship-evidence'), / pass$/);
+      });
+
+      it('is unavailable with zero or two conforming branches (#100)', () => {
+        const zero = run(['ship', N, SRUN, ...DOCS], {
+          gh: shipGh(), git: fakeGit({ ls: `${SHA3}\trefs/heads/docs/89-design\n`, log: '' }), files: files(),
+        });
+        assert.match(line(zero.logs, 'ship-evidence'), /unavailable — 0 issue branches on origin/);
+        const two = run(['ship', N, SRUN, ...DOCS], {
+          gh: shipGh(), git: fakeGit({ ls: `${SHA2}\trefs/heads/feat/89-a\n${SHA3}\trefs/heads/fix/89-b\n`, log: '' }),
+          files: files(),
+        });
+        assert.match(line(two.logs, 'ship-evidence'), /unavailable — 2 issue branches on origin/);
+      });
+
+      it('a sole test/<N>-host branch is used for the PR view and the log range (#100)', () => {
+        const gh = fakeExec({
+          [issueTrustKey(N)]: issueTrust(89, { labels: [SHIPPED_LABEL], body: '', state: 'open' }),
+          [commentsKey(N)]: JSON.stringify(trusted(comments)),
+          [timelineKey(N)]: JSON.stringify([]),
+          [PR_KEY('test/89-host')]: 'OPEN\n',
+        });
+        const git = fakeGit({ ls: `${SHA2}\trefs/heads/test/89-host\n`, log: `\0${SHA2} ${SHA1}\n\ndocs/a.md\n` });
+        const { logs } = run(['ship', N, SRUN, ...DOCS], { gh, git, files: files() });
+        assert.match(line(logs, 'ship-evidence'), / pass$/);
+        assert.ok(gh.calls.some((c) => c.join(' ') === PR_KEY('test/89-host')));
+        assert.ok(git.calls.find((c) => c.includes('log')).includes(`${SHA1}..origin/test/89-host`));
+      });
+
+      it('adopted off-pattern branch beside its recut: the recut is read (#100)', () => {
+        const git = fakeGit({
+          ls: `${SHA2}\trefs/heads/feature/legacy-export\n${SHA2}\trefs/heads/feat/89-x\n`,
+          log: `\0${SHA2} ${SHA1}\n\ndocs/a.md\n`,
+        });
+        const { logs } = run(['ship', N, SRUN, ...DOCS], { gh: shipGh(), git, files: files() });
+        assert.match(line(logs, 'ship-evidence'), / pass$/);
+        assert.ok(git.calls.find((c) => c.includes('log')).includes(`${SHA1}..origin/feat/89-x`));
       });
     });
 

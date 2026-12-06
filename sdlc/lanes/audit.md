@@ -37,8 +37,10 @@ Apply `<AUDIT_STANCE>` **inline**, adversarially. Never spawn or delegate it. Sk
   wave a commit through because verify authored it.
   - **No-branch fallback** (built outside the pipeline, already merged): reconstruct the diff from the
     introducing commits verify named (`git log -S`/`--grep`), scoped to the issue's files, so you audit
-    the *change* and not the whole repo. Note in the report that you reviewed the isolated diff on
-    `<DEFAULT_BRANCH>` with no feat branch.
+    the *change* and not the whole repo, **plus** the host branch verify cut
+    (`test/<issue#>-<slug>`, named in verify's report) diffed against `origin/<DEFAULT_BRANCH>` —
+    its marker commit and any tests verify added. Note in the report that you reviewed the
+    introducing commits plus the host branch's diff.
 - **Review the diff inline, read-only**, against:
   - **Authorization** at every trust boundary — does each state-changing path check the actor may do it?
   - **Input validation** of all externally-supplied data; **injection** surfaces (SQL / command /
@@ -70,9 +72,9 @@ Apply `<AUDIT_STANCE>` **inline**, adversarially. Never spawn or delegate it. Sk
   `stage:ship`, remove `sdlc:wip`. Comment the **audit report**: what was reviewed — including the
   **branch HEAD SHA the diff was taken at** (ship checks later commits against it) — findings with
   severity, and anything ship should carry into the docs fan-out (e.g. a security-relevant rule).
-  Pass that same full SHA to `emit` as its **audited-SHA input** (gh-issue: `--audited-sha <sha>`):
-  the outcome records it as the audited head, and the op refuses, writing nothing, when the
-  branch's remote head is no longer that SHA or cannot be read — your claim stays live. On a
+  Pass that same full SHA to `emit` as its **audited-SHA input** (gh-issue: `--audited-sha <sha>`;
+  on the no-branch fallback it is the host branch head): the outcome records it as the audited
+  head, and the op refuses, writing nothing, when the branch's remote head is no longer that SHA or cannot be read — your claim stays live. On a
   mismatch (a push landed after your review), re-review the diff at the new head once and emit
   again with its SHA; a second mismatch is a **PARK** (someone keeps pushing to a branch under
   audit). An unreadable head that persists after one retry is a PARK too.
