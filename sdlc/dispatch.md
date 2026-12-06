@@ -608,6 +608,11 @@ Finish with:
   `unavailable` by run-id.
 - Held findings: `held findings: <n> held at <path>, …` or `held findings: none` — the path
   only, never the detail.
+- Discoveries: `discoveries: filed held #a (from #o), …; noted #c (from #o); overflow <n>` or
+  `discoveries: none`, from the `discoveries` arrays of this cycle's result blocks (a worker's
+  report, not a verified fact; the origin's discovery record comment is authoritative). Each
+  filed one sits on `sdlc:hold` until a human removes the hold; the holds line below is
+  unchanged.
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
   (gh-issue: `sdlc digest`), depths, parked/hold lists, and the **arrivals/departures delta vs
   the last cycle** come from one fresh snapshot.

@@ -214,11 +214,12 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      write the entries (title, a one-paragraph body naming the evidence — path, command,
      observation — and an optional `duplicate_of`), run it once without applying to see the
      dup-search candidates, set `duplicate_of` for a real duplicate, then apply. Each entry
-     becomes a new `stage:intake` issue linked to this one, or a note on the duplicate; at most
-     the binding's cap is filed per pass and the rest is reported as overflow. A discovery never
-     changes this item's outcome, stage or lock. Where the binding has no `discover` op, list
-     the discoveries in the emit body only (gh-issue: `sdlc discover <issue> <run-id> <file>`,
-     then again with `--apply`).
+     becomes a new `stage:intake` issue on `sdlc:hold`, linked to this one (filed held in one
+     write, so it is never eligible before a human releases it by removing the hold), or a note
+     on the duplicate; at most the binding's cap is filed per pass and the rest is reported as
+     overflow. A discovery never changes this item's outcome, stage or lock. Where the binding
+     has no `discover` op, list the discoveries in the emit body only (gh-issue:
+     `sdlc discover <issue> <run-id> <file>`, then again with `--apply`).
 
      **A security-sensitive finding is not a discovery.** An exploitable weakness you notice
      outside this change never goes to `discover` and never into the emit body's
@@ -291,9 +292,10 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    - `discoveries` *(optional)*: an array with one object per discovery this pass recorded
      (WORK, *Discoveries*): `{"title": "…", "body": "…", "issue": 12, "result": "filed"}`, where
      `issue` is the filed, noted or already-existing issue (`null` when none) and `result` is
-     `filed` | `noted` | `existing` | `overflow` | `unfiled` (`unfiled`: no `discover` op in this
-     binding). Absent or empty means no discoveries and is a no-op for the dispatcher; the field
-     never changes how `outcome` or `next_stage` is read.
+     `filed` | `noted` | `existing` | `overflow` | `unfiled` (`filed`: filed on `sdlc:hold`,
+     awaiting a human to remove it; `unfiled`: no `discover` op in this binding). Absent or
+     empty means no discoveries and is a no-op for the dispatcher; the field never changes how
+     `outcome` or `next_stage` is read.
    - `head` *(optional)*: the 7 to 40 hex SHA of the issue branch head this pass pushed (build,
      verify and ship set it whenever they push). The dispatcher's post-pass check compares it with the
      remote (`dispatch.md` per-lane step 4). Absent means no push to check.

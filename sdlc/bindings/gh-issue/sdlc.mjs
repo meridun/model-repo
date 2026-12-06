@@ -27,7 +27,7 @@
  *                                     (junctions its node_modules to the main checkout's install)
  *   sdlc comment <issue> <file>       post a body-file comment (plumbing only)
  *   sdlc dup-check "<keywords>"       rank open-issue dup candidates (exit 2 if any); judgment stays with the caller
- *   sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as stage:intake issues
+ *   sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as held stage:intake issues
  *                                     linked to the origin (claim owner only; capped; dry run unless --apply) (#19)
  *
  * Commands (dispatcher-side; each a pure function of gh/git/fs state):
@@ -2321,11 +2321,16 @@ export function scoreDupCandidates(query, issues, opts = {}) {
 
 // --- Discoveries (#19) ---------------------------------------------------------
 // A build, verify or audit worker that notices an unrelated defect files it as a
-// new `stage:intake` issue through `sdlc discover`, while it owns the claim and
-// before its EMIT. Nothing here touches the origin's labels, outcome or lock.
+// new `stage:intake` issue on `sdlc:hold` (#94) through `sdlc discover`, while it
+// owns the claim and before its EMIT. Nothing here touches the origin's labels,
+// outcome or lock.
 
 /** Writes (filed issues + notes) one run-id may make per pass. Adapt here. */
 export const DISCOVERY_CAP = 3;
+/** The human keep-off marker `discover` sets on every issue it files (#94). */
+export const HOLD_LABEL = 'sdlc:hold';
+/** The fixed line a record comment ends with when it lists a filed issue (#94). */
+export const DISCOVERY_HELD_NOTE = 'Filed issues carry sdlc:hold: a human removes it to release each one into stage:intake.';
 /** The origin stages a discovery may be filed from. */
 export const DISCOVERY_STAGES = Object.freeze(['build', 'verify', 'audit']);
 export const DISCOVERY_TITLE_MAX = 100;
@@ -2500,14 +2505,20 @@ export function discoveryNoteBody({ origin, key, title, body }) {
   ].join('\n');
 }
 
-/** The record comment on the origin: `sdlc:discovery <run-id>`, then one `- <key> <action> [#n]` line per item. Pure. */
+/**
+ * The record comment on the origin: `sdlc:discovery <run-id>`, then one
+ * `- <key> <action> [#n]` line per item; when an item was filed, a blank line
+ * and `DISCOVERY_HELD_NOTE` follow (#94). Pure.
+ */
 export function discoveryRecordBody(runId, items) {
-  const lines = (items ?? []).map((it) => {
+  const list = items ?? [];
+  const lines = list.map((it) => {
     const action = RECORD_ACTION[it.action];
     if (!action) return null;
     return `- ${it.key} ${action}${it.target != null ? ` #${Number(it.target)}` : ''}`;
   }).filter(Boolean);
-  return [`sdlc:discovery ${runId}`, '', ...lines].join('\n');
+  const held = list.some((it) => it.action === 'file') ? ['', DISCOVERY_HELD_NOTE] : [];
+  return [`sdlc:discovery ${runId}`, '', ...lines, ...held].join('\n');
 }
 
 // --- Post-pass checks and held findings (#89) ----------------------------------
@@ -3888,10 +3899,12 @@ function cmdDupCheck(args, { gh, log }) {
 
 /**
  * `sdlc discover <origin> <run-id> <file> [--apply]` (#19): file a worker's
- * out-of-scope findings as new `stage:intake` issues linked to the origin, or
- * note them on a worker-judged duplicate. Dry run by default; `--apply` writes.
- * Every refusal is checked before the first write. Writes are only `issue
- * create` (one `--label stage:intake`), `issue comment` on a `duplicate_of`
+ * out-of-scope findings as new `stage:intake` issues on `sdlc:hold` linked to
+ * the origin, or note them on a worker-judged duplicate. Dry run by default;
+ * `--apply` writes. Every refusal is checked before the first write. Writes are
+ * only `issue create` (exactly `--label stage:intake --label sdlc:hold`, in that
+ * one call, so the issue is never eligible before a human removes the hold —
+ * #94), `issue comment` on a `duplicate_of`
  * issue, and one record comment on the origin per write — never a label edit,
  * a close, or anything touching the origin's lock or outcome.
  */
@@ -3956,7 +3969,7 @@ function cmdDiscover(args, { gh, log }) {
   if (!apply) {
     for (const p of plan) {
       const what = {
-        file: 'would file at stage:intake',
+        file: `would file at stage:intake on ${HOLD_LABEL}`,
         note: `would note on #${p.target}`,
         existing: `existing${p.target != null ? ` #${p.target}` : ''}`,
         overflow: 'over cap, would not file',
@@ -3976,7 +3989,7 @@ function cmdDiscover(args, { gh, log }) {
       const out = gh([
         'issue', 'create', '--title', p.title,
         '--body', discoveryIssueBody({ origin, key: p.key, body: p.body, candidates: p.candidates }),
-        '--label', 'stage:intake',
+        '--label', 'stage:intake', '--label', HOLD_LABEL,
       ]);
       const m = String(out ?? '').match(/\/issues\/(\d+)\s*$/);
       p.target = m ? Number(m[1]) : null;
@@ -3987,7 +4000,7 @@ function cmdDiscover(args, { gh, log }) {
   }
   for (const p of plan) {
     const what = {
-      file: `filed ${p.target != null ? `#${p.target}` : '(issue number not read)'}`,
+      file: `filed ${p.target != null ? `#${p.target}` : '(issue number not read)'} on ${HOLD_LABEL}`,
       note: `noted on #${p.target}`,
       existing: `existing${p.target != null ? ` #${p.target}` : ''}`,
       overflow: 'over cap, not filed',
@@ -5868,7 +5881,7 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
                                     <branch> must be <type>/<issue>-<slug> (missing or other → refused)
   sdlc comment  <issue> <file>      post a body-file comment (plumbing)
   sdlc dup-check "<keywords>" [--limit N] [--exclude <issue>]  rank open-issue dup candidates; exit 2 if any found, 0 if clean
-  sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as stage:intake issues (cap ${DISCOVERY_CAP} per pass; dry run unless --apply)
+  sdlc discover <issue> <run-id> <file> [--apply]  file out-of-scope findings as held stage:intake issues (cap ${DISCOVERY_CAP} per pass; dry run unless --apply)
 
   Dispatcher-side:
   sdlc gate     [--reap]            per-issue wip-lock ages (timeline-based) → LIVE/REAP/CLEAR; --reap re-verifies before writing
