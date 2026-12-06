@@ -298,6 +298,15 @@ duration cap stops a worker only when the dispatcher is awake to check).
 **On a public repo, know the trust gate first.** With `gh-issue`, only issues filed by an owner,
 org member or collaborator are eligible, claimable or enrolled; anyone else's issue waits until a
 human with triage rights reads it and adds `sdlc:vouched` (created by the `labels.md` script).
+The wait is visible: `sdlc digest` lists such an issue on its `awaiting approval:` line, and
+each cycle's `sdlc trust-park` (part of `cycle-prep --apply`) parks it with `sdlc:needs-human`
+and one fixed comment when it has no stage label, no `sdlc:wip` and no `sdlc:shipped` (only
+those are parked; a staged, locked or shipped one stays ineligible through the lane gate). To
+approve, run `sdlc vouch <n>` yourself in a terminal: it adds `sdlc:vouched` and lifts the
+trust park in one edit, and the next cycle enrols the issue. It refuses without a terminal, a
+guard against accidental automated use beside the rule that automation never vouches. Expect
+the park and the comment on existing unstaged untrusted issues the first time a cycle runs
+with it.
 Comments by anyone else are never read as pipeline markers or sanctions, and `sdlc thread`
 withholds their text. Never put `sdlc:vouched` in an issue template. See the binding's
 §3 *Author trust* for what stays exposed.
