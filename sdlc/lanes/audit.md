@@ -74,7 +74,8 @@ Apply `<AUDIT_STANCE>` **inline**, adversarially. Never spawn or delegate it. Sk
   severity, and anything ship should carry into the docs fan-out (e.g. a security-relevant rule).
   Pass that same full SHA to `emit` as its **audited-SHA input** (gh-issue: `--audited-sha <sha>`;
   on the no-branch fallback it is the host branch head): the outcome records it as the audited
-  head, and the op refuses, writing nothing, when the branch's remote head is no longer that SHA or cannot be read — your claim stays live. On a
+  head, and the op refuses, writing nothing, when the branch's remote head is no longer that SHA or
+  cannot be read — your claim stays live. On a
   mismatch (a push landed after your review), re-review the diff at the new head once and emit
   again with its SHA; a second mismatch is a **PARK** (someone keeps pushing to a branch under
   audit). An unreadable head that persists after one retry is a PARK too.
