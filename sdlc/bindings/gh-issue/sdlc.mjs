@@ -16,7 +16,8 @@
  *   sdlc claim   --next <lane> <run-id>     CLI picks the next eligible issue for the lane + claims it
  *   sdlc emit    <issue> <run-id> <outcome>  post the machine-parseable outcome comment
  *                                     (`sdlc:emit <run-id> <OUTCOME>`) + do the label math in one
- *                                     shot — the completion signal `claim --verify` keys off
+ *                                     shot — the completion signal `claim --verify` keys off;
+ *                                     audit's ADVANCE needs --audited-sha <sha> (the reviewed head)
  *   sdlc advance <issue> <to-stage>   validate transition, swap stage label, drop sdlc:wip
  *   sdlc context <issue>              branch + status + issue labels/state + open PRs for branch
  *   sdlc thread  <issue>              issue text + comments, each with its author's trust;
@@ -48,6 +49,7 @@
  *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
  *                                     (each STALLED line ends `owner <run-id>` or `owner unknown`)
  *   sdlc post-check --capture <run-id>  snapshot the main checkout's status before a worker spawns
+ *   sdlc post-check --idle <run-id>     an IDLE result: compare the main checkout, delete the capture
  *   sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
  *                                     the five post-pass checks on a worker's result (#89); --apply
  *                                     parks on a fail, verify-before-write, and deletes the capture
@@ -2521,17 +2523,67 @@ export function auditedHeadFrom(comments) {
 }
 
 /**
- * Verify-before-write for a post-check park: `{ write, reason }` from the
- * issue's state, labels and live owner read immediately before the write.
- * Skips a closed issue, one already `sdlc:needs-human`, and one locked by a
- * run other than `runId` (owner unknown counts as another). A stage-less
- * issue is not skipped: a failed ship check parks the shipped issue on
- * purpose. Pure.
+ * `emit --audited-sha` (#91): the SHA audit reviewed against the issue
+ * branch's remote head read at emit time. `{ ok: true }` on a match;
+ * `{ ok: false, reason: 'unreadable' }` when no head could be read (null);
+ * `{ ok: false, reason: 'mismatch' }` when a push landed since. Pure.
  */
-export function planPostCheckPark({ state, labels, owner } = {}, runId) {
+export function checkAuditedHead(audited, remoteHead) {
+  if (!remoteHead) return { ok: false, reason: 'unreadable' };
+  return remoteHead === audited ? { ok: true } : { ok: false, reason: 'mismatch' };
+}
+
+/**
+ * The run-id of a trusted outcome record by a run other than `runId` that is
+ * newer than the judged pass (#91): newer than `runId`'s own newest trusted
+ * outcome record, or, when it has none, than its newest trusted,
+ * non-superseded `sdlc:claim`. Comment order decides "newer". An outcome that
+ * predates the judged run's claim never counts. No claim and no outcome by
+ * `runId` → null (nothing to compare against). Returns the newest such
+ * run-id, or null. Pure.
+ */
+export function newerOutcomeRunId(comments, runId) {
+  const list = Array.isArray(comments) ? comments : [];
+  const own = findRunOutcome(list, runId);
+  let ref = own ? own.index : -1;
+  if (ref < 0) {
+    for (let i = list.length - 1; i >= 0; i--) {
+      const c = list[i];
+      if (!isTrustedComment(c)) continue;
+      const body = String(c?.body ?? '');
+      const m = body.match(/^sdlc:claim\s+(\S+)/);
+      if (m && m[1] === runId && !SUPERSEDED_CLAIM.test(body)) {
+        ref = i;
+        break;
+      }
+    }
+  }
+  if (ref < 0) return null;
+  for (let i = list.length - 1; i > ref; i--) {
+    const c = list[i];
+    if (!isTrustedComment(c)) continue;
+    const m = String(c?.body ?? '').split(/\r?\n/)[0].match(OUTCOME_MARKER);
+    if (m && m[1] !== runId) return m[1];
+  }
+  return null;
+}
+
+/**
+ * Verify-before-write for a post-check park: `{ write, reason }` from the
+ * issue's state, labels, live owner and newer outcome (`newerOutcomeRunId`)
+ * read immediately before the write. Skips a closed issue, one already
+ * `sdlc:needs-human`, one another run has settled an outcome on since the
+ * judged pass (#91), and one locked by a run other than `runId` (owner
+ * unknown counts as another). A stage-less issue is not skipped: a failed
+ * ship check parks the shipped issue on purpose. Pure.
+ */
+export function planPostCheckPark({ state, labels, owner, newerOutcome } = {}, runId) {
   const names = labels ?? [];
   if (String(state ?? '').toUpperCase() !== 'OPEN') return { write: false, reason: 'issue is not open' };
   if (names.includes('sdlc:needs-human')) return { write: false, reason: 'already sdlc:needs-human' };
+  if (newerOutcome && newerOutcome !== runId) {
+    return { write: false, reason: `newer outcome by ${formatOwner(newerOutcome)} since` };
+  }
   if (names.includes(WIP_LABEL) && owner !== runId) {
     return { write: false, reason: `claimed by ${formatOwner(owner)} since` };
   }
@@ -3013,19 +3065,21 @@ function cmdEmit(args, { gh, log }) {
   const bodyIdx = args.indexOf('--body');
   const bodyFileIdx = args.indexOf('--body-file');
   const classIdx = args.indexOf('--class');
+  const auditedIdx = args.indexOf('--audited-sha');
   const toStage = toIdx >= 0 ? args[toIdx + 1] : null;
   const bodyText = bodyIdx >= 0 ? args[bodyIdx + 1] : null;
   const bodyFile = bodyFileIdx >= 0 ? args[bodyFileIdx + 1] : null;
   const failureClass = classIdx >= 0 ? (args[classIdx + 1] ?? '') : null;
+  const auditedSha = auditedIdx >= 0 ? (args[auditedIdx + 1] ?? '') : null;
   const flagValueIdx = new Set(
-    [toIdx, bodyIdx, bodyFileIdx, classIdx].filter((i) => i >= 0).map((i) => i + 1),
+    [toIdx, bodyIdx, bodyFileIdx, classIdx, auditedIdx].filter((i) => i >= 0).map((i) => i + 1),
   );
   const positional = args.filter((a, i) => !a.startsWith('--') && !flagValueIdx.has(i));
   const issue = requireIssue(positional[0]);
   const runId = positional[1];
   const outcome = positional[2];
   if (!runId || !outcome) {
-    throw new SdlcError('emit requires a run-id and outcome: sdlc emit <issue> <run-id> <outcome> [--to <stage>] [--class <slug>] [--body <text>|--body-file <file>]');
+    throw new SdlcError('emit requires a run-id and outcome: sdlc emit <issue> <run-id> <outcome> [--to <stage>] [--class <slug>] [--audited-sha <sha>] [--body <text>|--body-file <file>]');
   }
   if (bodyText !== null && bodyFile !== null) {
     throw new SdlcError('emit takes --body or --body-file, not both');
@@ -3041,6 +3095,20 @@ function cmdEmit(args, { gh, log }) {
     if (!isValidFailureClass(failureClass)) {
       throw new SdlcError(`emit refused: --class "${oneLine(failureClass).slice(0, 60)}" is not a kebab-case slug of at most 40 characters`, {
         next: 'rerun with a category name such as red-tests or merge-conflict (never finding detail); nothing was written.',
+      });
+    }
+  }
+  // Audited SHA (#91): on an ADVANCE only, a full lowercase SHA; checked
+  // before any read, so a refusal writes nothing and the claim stays live.
+  if (auditedSha !== null) {
+    if (outcome !== 'ADVANCE') {
+      throw new SdlcError(`emit refused: --audited-sha applies to an ADVANCE from stage:audit, not ${oneLine(outcome)}`, {
+        next: 'drop --audited-sha and rerun; nothing was written.',
+      });
+    }
+    if (!FULL_SHA.test(auditedSha)) {
+      throw new SdlcError('emit refused: --audited-sha must be a full 40-character lowercase hex SHA', {
+        next: 'rerun with the full branch HEAD SHA the audit diff was taken at (git rev-parse HEAD); nothing was written.',
       });
     }
   }
@@ -3087,6 +3155,37 @@ function cmdEmit(args, { gh, log }) {
     }
   }
 
+  // Audited head (#91): audit's ADVANCE records the SHA audit reviewed, and
+  // only when the remote head still is that SHA; a push since, or an
+  // unreadable head, refuses before any write so audit re-reviews.
+  let auditedHead = null;
+  if (fromStage === 'audit') {
+    if (auditedSha === null) {
+      throw new SdlcError(`emit refused: an ADVANCE from stage:audit needs --audited-sha <the HEAD SHA audit reviewed>; nothing written`, {
+        next: `rerun: sdlc emit ${issue} ${runId} ADVANCE --to ship --audited-sha <full SHA of the branch HEAD the audit diff was taken at> with the same body.`,
+      });
+    }
+    const remoteHead = fetchBranchHead(gh, issue);
+    const verdict = checkAuditedHead(auditedSha, remoteHead);
+    if (!verdict.ok) {
+      throw new SdlcError(
+        verdict.reason === 'unreadable'
+          ? `emit refused: could not read the remote head of #${issue}'s issue branch; nothing written`
+          : `emit refused: remote head ${remoteHead.slice(0, 7)} differs from audited ${auditedSha.slice(0, 7)}; nothing written`,
+        {
+          next: verdict.reason === 'unreadable'
+            ? 'retry once; if the branch is missing or several issue branches exist, PARK for a human.'
+            : 'a push landed after the review: re-review at the new head once and emit with its SHA; a second mismatch is a PARK.',
+        },
+      );
+    }
+    auditedHead = auditedSha;
+  } else if (auditedSha !== null) {
+    throw new SdlcError(`emit refused: --audited-sha applies to an ADVANCE from stage:audit, not from ${fromStage ? `stage:${fromStage}` : 'no stage'}`, {
+      next: 'drop --audited-sha and rerun; nothing was written.',
+    });
+  }
+
   // The marker comment precedes the label edit that releases the lock: it is
   // the completion record claim --verify keys off. If that edit then fails,
   // heal reports STALLED but no later claimer can falsely lose to this (now
@@ -3097,11 +3196,11 @@ function cmdEmit(args, { gh, log }) {
   // ended by the blank line before the body. Absent attributes leave the
   // comment exactly as before.
   const attrs = [];
-  // Audit's ADVANCE records the audited head too (#89): audit never commits, so
-  // the remote head now is the SHA it reviewed — the post-pass ship check's base.
-  if (outcome === 'CONTINUE' || (outcome === 'ADVANCE' && currentStage(labels) === 'audit')) {
-    attrs.push(`sdlc:head ${fetchBranchHead(gh, issue) ?? 'unknown'}`);
-  }
+  // Audit's ADVANCE records the audited head too (#89, #91): the SHA audit
+  // reviewed, already checked against the remote head above — the post-pass
+  // ship check's base.
+  if (auditedHead) attrs.push(`sdlc:head ${auditedHead}`);
+  else if (outcome === 'CONTINUE') attrs.push(`sdlc:head ${fetchBranchHead(gh, issue) ?? 'unknown'}`);
   if (failureClass !== null) attrs.push(`sdlc:class ${failureClass}`);
   const head = [marker, ...attrs].join('\n');
 
@@ -3965,8 +4064,40 @@ function cmdHeal(rawArgs, { gh, log }) {
 }
 
 const POST_CHECK_USAGE =
-  'post-check --capture <run-id> | post-check <lane> <issue> <run-id> [--head <sha>] '
-  + '[--audited-sha <sha>] [--doc-path <path>]... [--apply]';
+  'post-check --capture <run-id> | post-check --idle <run-id> | post-check <lane> <issue> <run-id> '
+  + '[--head <sha>] [--audited-sha <sha>] [--doc-path <path>]... [--apply]';
+
+/**
+ * Check 1 (main-checkout), shared by the per-issue form and `--idle` (#91) so
+ * the two never drift: the run's capture against the main checkout's status
+ * now. `{ result: pass|warn|unavailable, detail, changed: [entry], captured }`
+ * (`captured` false when no capture could be read). Never fails.
+ */
+function compareMainCheckout({ files, gitm, mainRoot, runId }) {
+  let captured = null;
+  try {
+    if (mainRoot) captured = files.readFileSync(statusCapturePath(mainRoot, runId), 'utf8');
+  } catch {
+    captured = null;
+  }
+  if (captured === null) {
+    return { result: 'unavailable', detail: 'no status capture for this run-id', changed: [], captured: false };
+  }
+  try {
+    const diff = diffStatusLines(captured, gitm(['status', '--porcelain']));
+    if (!diff.added.length && !diff.removed.length) {
+      return { result: 'pass', detail: null, changed: [], captured: true };
+    }
+    return {
+      result: 'warn',
+      detail: `main checkout changed (${diff.added.length} entries added, ${diff.removed.length} removed)`,
+      changed: [...diff.added, ...diff.removed],
+      captured: true,
+    };
+  } catch {
+    return { result: 'unavailable', detail: 'git status failed', changed: [], captured: true };
+  }
+}
 
 /** A `--doc-path` value: repo-relative, no `..` segment, no backslash, not absolute. */
 function isSafeDocPath(p) {
@@ -4067,12 +4198,15 @@ function runShipEvidence({ gh, gitm, issue, labels, comments, auditedFlag, docPa
  *   post-check --capture <run-id>   write the main checkout's `git status
  *                                    --porcelain` to `.git/sdlc-status/<run-id>.txt`
  *                                    (run immediately before the worker spawns)
+ *   post-check --idle <run-id>      an IDLE result (#91): check 1 only, then
+ *                                    delete that run's capture; no tracker call
  *   post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>]
  *              [--doc-path <p>]... [--apply]
  *
  * Prints one line per check (`POST_CHECKS` order), the main-checkout changed
  * entries, a verdict line and `notes` lines for warn/unavailable. Only `fail`
- * parks, and only with `--apply` (verify-before-write, `planPostCheckPark`);
+ * parks, and only with `--apply` (verify-before-write, `planPostCheckPark`,
+ * which also skips when another run has recorded a newer outcome, #91);
  * the park comment names check names only. With `--apply` the capture file is
  * then deleted unless the worker still holds its lock. Exit 0 unless refused.
  */
@@ -4088,6 +4222,27 @@ function cmdPostCheck(args, { gh, git, log, files }) {
     files.writeFileSync(file, status);
     const n = diffStatusLines('', status).added.length;
     log(`post-check: captured main-checkout status for ${runId} (${n} entries)`);
+    return;
+  }
+  if (args[0] === '--idle') {
+    // An IDLE result (#91): no issue, so only the main-checkout comparison,
+    // then the run's own capture file is deleted. No tracker read or write.
+    if (args.length !== 2) throw new SdlcError(`post-check: usage: ${POST_CHECK_USAGE}`);
+    const runId = args[1];
+    requirePathParts(null, runId, 'post-check');
+    const mainRoot = requireMainRoot(git, 'post-check');
+    const gitm = (a) => git(['-C', mainRoot, ...a]);
+    const main = compareMainCheckout({ files, gitm, mainRoot, runId });
+    log(`post-check: idle ${runId} main-checkout ${main.result}${main.detail ? ` — ${oneLine(main.detail)}` : ''}`);
+    for (const entry of main.changed) log(`post-check: idle ${runId} main-checkout changed ${oneLine(entry)}`);
+    if (main.captured) {
+      try {
+        files.rmSync(statusCapturePath(mainRoot, runId), { force: true });
+        log(`post-check: idle ${runId} capture deleted`);
+      } catch (err) {
+        log(`post-check: idle ${runId} capture not deleted — ${oneLine(String(err.message).split('\n')[0])}`);
+      }
+    }
     return;
   }
 
@@ -4161,30 +4316,9 @@ function cmdPostCheck(args, { gh, git, log, files }) {
     for (const check of POST_CHECKS) results[check] = { result: 'skip', detail: skipAll };
   } else {
     // 1. main-checkout — never fails: a human may edit the main checkout meanwhile.
-    let captured = null;
-    try {
-      if (mainRoot) captured = files.readFileSync(statusCapturePath(mainRoot, runId), 'utf8');
-    } catch {
-      captured = null;
-    }
-    if (captured === null) {
-      results['main-checkout'] = { result: 'unavailable', detail: 'no status capture for this run-id' };
-    } else {
-      try {
-        const diff = diffStatusLines(captured, gitm(['status', '--porcelain']));
-        if (!diff.added.length && !diff.removed.length) {
-          results['main-checkout'] = { result: 'pass', detail: null };
-        } else {
-          results['main-checkout'] = {
-            result: 'warn',
-            detail: `main checkout changed (${diff.added.length} entries added, ${diff.removed.length} removed)`,
-          };
-          changed.push(...diff.added, ...diff.removed);
-        }
-      } catch {
-        results['main-checkout'] = { result: 'unavailable', detail: 'git status failed' };
-      }
-    }
+    const main = compareMainCheckout({ files, gitm, mainRoot, runId });
+    results['main-checkout'] = { result: main.result, detail: main.detail };
+    changed.push(...main.changed);
     // 2. claim-before-outcome
     results['claim-before-outcome'] = checkClaimBeforeOutcome(comments, runId);
     // 3. remote-head
@@ -4236,7 +4370,8 @@ function cmdPostCheck(args, { gh, git, log, files }) {
       const owner = live.labels.includes(WIP_LABEL)
         ? fetchLiveOwner(gh, issue, fetchTimeline(gh, issue))
         : null;
-      plan = planPostCheckPark({ state: live.state, labels: live.labels, owner }, runId);
+      const newerOutcome = newerOutcomeRunId(fetchLockComments(gh, issue), runId);
+      plan = planPostCheckPark({ state: live.state, labels: live.labels, owner, newerOutcome }, runId);
     } catch (err) {
       plan = { write: false, reason: `could not re-read #${issue}` };
     }
@@ -5375,9 +5510,11 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   Worker-side:
   sdlc claim    <issue> [<run-id> <lane>] [--verify]  add ${WIP_LABEL} + claim comment; --verify exits 1 on a lost race
   sdlc claim    --next <lane> <run-id>                CLI picks the next eligible issue for the lane + claims it; exits 1 with idle if none
-  sdlc emit     <issue> <run-id> <ADVANCE|BOUNCE|PARK|CONTINUE|CLOSE> [--to <stage>] [--class <slug>] [--body <text>|--body-file <file>]
+  sdlc emit     <issue> <run-id> <ADVANCE|BOUNCE|PARK|CONTINUE|CLOSE> [--to <stage>] [--class <slug>] [--audited-sha <sha>] [--body <text>|--body-file <file>]
                                     post the sdlc:emit marker comment + do the outcome's label math;
-                                    --class (BOUNCE/CONTINUE) adds "sdlc:class <slug>", CONTINUE adds "sdlc:head <sha|unknown>"
+                                    --class (BOUNCE/CONTINUE) adds "sdlc:class <slug>", CONTINUE adds "sdlc:head <sha|unknown>";
+                                    an ADVANCE from stage:audit needs --audited-sha <full SHA> (recorded as sdlc:head;
+                                    refused, nothing written, when the remote branch head differs or is unreadable)
   sdlc advance  <issue> <to-stage>  validate + swap stage label, drop ${WIP_LABEL} (dispatcher-side swaps; workers use emit)
   sdlc context  <issue>             branch + status + issue labels/state + PRs
   sdlc thread   <issue>             issue text + comments with author trust; untrusted text withheld
@@ -5400,9 +5537,11 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
                                     each STALLED line ends "owner <run-id>" or "owner unknown";
                                     --progress (issue forms) adds progress-stall lines, "progress OK" or "progress unavailable"
   sdlc post-check --capture <run-id>  snapshot the main checkout's git status before a worker spawns (.git/${STATUS_CAPTURE_DIR}/)
+  sdlc post-check --idle <run-id>     an IDLE result: compare the main checkout with the capture, then delete it
   sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
                                     the five post-pass checks on a worker's result; --apply parks on a fail
-                                    (verify-before-write) and deletes the capture
+                                    (verify-before-write; skipped when another run recorded a newer outcome)
+                                    and deletes the capture
   sdlc held-finding <issue> <run-id> [--file <path>]
                                     write a held finding's detail (from --file, else stdin) to .git/${HELD_FINDING_DIR}/;
                                     prints the path only

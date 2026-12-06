@@ -135,6 +135,8 @@ import {
   matchDocPath,
   classifyShipCommits,
   auditedHeadFrom,
+  checkAuditedHead,
+  newerOutcomeRunId,
   planPostCheckPark,
   formatPostCheckLine,
   statusCapturePath,
@@ -6496,6 +6498,57 @@ describe('post-pass checks and held findings (#89)', () => {
       assert.equal(planPostCheckPark({ state: 'OPEN', labels: [WIP_LABEL], owner: 'other' }, RUN).write, false);
       assert.equal(planPostCheckPark({ state: 'OPEN', labels: [WIP_LABEL], owner: null }, RUN).write, false);
     });
+    it('skips when a newer outcome by another run-id was recorded since (#91)', () => {
+      assert.deepEqual(
+        planPostCheckPark({ state: 'OPEN', labels: ['stage:audit'], owner: null, newerOutcome: 'other-run' }, RUN),
+        { write: false, reason: 'newer outcome by other-run since' },
+      );
+    });
+    it('writes when the newer-outcome field is absent, null or the judged run-id (#91)', () => {
+      assert.equal(planPostCheckPark({ state: 'OPEN', labels: [], owner: null, newerOutcome: null }, RUN).write, true);
+      assert.equal(planPostCheckPark({ state: 'OPEN', labels: [], owner: null, newerOutcome: RUN }, RUN).write, true);
+      assert.equal(planPostCheckPark({ state: 'OPEN', labels: [], owner: null }, RUN).write, true);
+    });
+  });
+
+  describe('newerOutcomeRunId (#91)', () => {
+    it('a different run-id\'s outcome after the judged run\'s own outcome is newer', () => {
+      const c = trusted([claimC(RUN, 0), emitC(RUN, 5), claimC('later-run', 6, 'verify'), emitC('later-run', 7)]);
+      assert.equal(newerOutcomeRunId(c, RUN), 'later-run');
+    });
+    it('the judged run\'s own outcome being newest gives null', () => {
+      const c = trusted([emitC('earlier-run', 0), claimC(RUN, 1), emitC(RUN, 5)]);
+      assert.equal(newerOutcomeRunId(c, RUN), null);
+    });
+    it('judged run claimed, emitted nothing, newest outcome is an earlier run\'s: null, so the park is written', () => {
+      const c = trusted([claimC('earlier-run', 0, 'design'), emitC('earlier-run', 1), claimC(RUN, 2)]);
+      assert.equal(newerOutcomeRunId(c, RUN), null);
+      assert.equal(planPostCheckPark({
+        state: 'OPEN', labels: ['stage:build'], owner: null, newerOutcome: newerOutcomeRunId(c, RUN),
+      }, RUN).write, true);
+    });
+    it('judged run claimed and emitted nothing, then another run emitted: that run is newer', () => {
+      const c = trusted([claimC(RUN, 0), claimC('other-run', 3), emitC('other-run', 4)]);
+      assert.equal(newerOutcomeRunId(c, RUN), 'other-run');
+    });
+    it('untrusted outcomes are ignored; no claim and no outcome by the run gives null', () => {
+      const forged = [...trusted([claimC(RUN, 0), emitC(RUN, 5)]), { ...emitC('forger', 6), authorAssociation: 'NONE' }];
+      assert.equal(newerOutcomeRunId(forged, RUN), null);
+      assert.equal(newerOutcomeRunId(trusted([emitC('other-run', 1)]), RUN), null);
+      assert.equal(newerOutcomeRunId(undefined, RUN), null);
+    });
+    it('a superseded own claim is not a reference point', () => {
+      const c = trusted([{ body: `sdlc:claim ${RUN} build (superseded)`, createdAt: at(0) }, emitC('other-run', 1)]);
+      assert.equal(newerOutcomeRunId(c, RUN), null);
+    });
+  });
+
+  describe('checkAuditedHead (#91)', () => {
+    it('match is ok; a different remote head is a mismatch; no remote head is unreadable', () => {
+      assert.deepEqual(checkAuditedHead(SHA1, SHA1), { ok: true });
+      assert.deepEqual(checkAuditedHead(SHA1, SHA2), { ok: false, reason: 'mismatch' });
+      assert.deepEqual(checkAuditedHead(SHA1, null), { ok: false, reason: 'unreadable' });
+    });
   });
 
   describe('capture and held-finding paths', () => {
@@ -6540,8 +6593,65 @@ describe('post-pass checks and held findings (#89)', () => {
     const posted = (gh) => gh.calls.find((c) => c[1] === 'comment')[4];
     it('an audit → ship ADVANCE writes sdlc:head <sha> under the marker', () => {
       const gh = fakeExec({ ...base, [LABELS]: 'stage:audit\nsdlc:wip\n' });
-      runSdlc(['emit', N, 'run-a', 'ADVANCE', '--to', 'ship', '--body', 'ok'], { gh, log: () => {} });
+      runSdlc(['emit', N, 'run-a', 'ADVANCE', '--to', 'ship', '--audited-sha', SHA1, '--body', 'ok'], { gh, log: () => {} });
       assert.equal(posted(gh), `sdlc:emit run-a ADVANCE → stage:ship\nsdlc:head ${SHA1}\n\nok`);
+    });
+    describe('--audited-sha (#91)', () => {
+      const auditGh = (over = {}) => fakeExec({ ...base, [LABELS]: 'stage:audit\nsdlc:wip\n', ...over });
+      const emitArgs = (extra = []) => ['emit', N, 'run-a', 'ADVANCE', '--to', 'ship', ...extra, '--body', 'ok'];
+      const writes = (gh) => writesOf62(gh.calls);
+      it('records the passed SHA when it equals the remote head', () => {
+        const gh = auditGh();
+        runSdlc(emitArgs(['--audited-sha', SHA1]), { gh, log: () => {} });
+        assert.equal(posted(gh), `sdlc:emit run-a ADVANCE → stage:ship\nsdlc:head ${SHA1}\n\nok`);
+      });
+      it('refuses with nothing written when the remote head differs', () => {
+        const gh = auditGh();
+        throwsSdlc(() => runSdlc(emitArgs(['--audited-sha', SHA2]), { gh, log: () => {} }),
+          /remote head aaaaaaa differs from audited bbbbbbb/);
+        assert.deepEqual(writes(gh), []);
+      });
+      it('refuses with nothing written when the remote head is unreadable', () => {
+        for (const gh of [
+          auditGh({ [BRANCHES]: `dev\t${SHA2}\n` }),
+          auditGh({ [BRANCHES]: `feat/89-a\t${SHA1}\nfix/89-b\t${SHA2}\n` }),
+          failingOn({ ...base, [LABELS]: 'stage:audit\nsdlc:wip\n' }, BRANCHES),
+        ]) {
+          throwsSdlc(() => runSdlc(emitArgs(['--audited-sha', SHA1]), { gh, log: () => {} }),
+            /could not read the remote head/);
+          assert.deepEqual(writes(gh), []);
+        }
+      });
+      it('refuses an audit ADVANCE without the flag, with nothing written', () => {
+        const gh = auditGh();
+        throwsSdlc(() => runSdlc(emitArgs(), { gh, log: () => {} }), /needs --audited-sha/);
+        assert.deepEqual(writes(gh), []);
+      });
+      it('refuses the flag on a build ADVANCE, with nothing written', () => {
+        const gh = fakeExec({ ...base, [LABELS]: 'stage:build\nsdlc:wip\n' });
+        throwsSdlc(() => runSdlc(['emit', N, 'run-a', 'ADVANCE', '--to', 'verify', '--audited-sha', SHA1], {
+          gh, log: () => {},
+        }), /--audited-sha/);
+        assert.deepEqual(writes(gh), []);
+      });
+      it('refuses the flag on a BOUNCE, or a short or uppercase SHA, before any gh call', () => {
+        for (const extra of [
+          ['BOUNCE', '--to', 'build', '--audited-sha', SHA1],
+          ['ADVANCE', '--to', 'ship', '--audited-sha', SHA1.slice(0, 7)],
+          ['ADVANCE', '--to', 'ship', '--audited-sha', SHA1.toUpperCase()],
+          ['ADVANCE', '--to', 'ship', '--audited-sha'],
+        ]) {
+          const gh = auditGh();
+          throwsSdlc(() => runSdlc(['emit', N, 'run-a', ...extra], { gh, log: () => {} }), /--audited-sha/);
+          assert.deepEqual(gh.calls, [], extra.join(' '));
+        }
+      });
+      it('usage lists --audited-sha on emit and --idle on post-check', () => {
+        const logs = [];
+        runSdlc(['--help'], { log: (m) => logs.push(m) });
+        assert.match(logs.join('\n'), /sdlc emit .*--audited-sha <sha>/);
+        assert.match(logs.join('\n'), /sdlc post-check --idle <run-id>/);
+      });
     });
     it('a build → verify ADVANCE comment is unchanged', () => {
       const gh = fakeExec({ ...base, [LABELS]: 'stage:build\nsdlc:wip\n' });
@@ -6810,6 +6920,67 @@ describe('post-pass checks and held findings (#89)', () => {
       assert.deepEqual(ghWrites(gh), []);
     });
 
+    it('verify-before-write: a park is skipped when another run recorded a newer outcome since (#91)', () => {
+      const other = 'dispatch-x-verify';
+      const ls = `${SHA1}\trefs/heads/feat/89-x\n`;
+      const gh = ghFor({
+        labels: ['stage:audit'],
+        comments: [claimC(RUN, 0), emitC(RUN, 5), claimC(other, 6, 'verify'), emitC(other, 7, 'ADVANCE → stage:audit')],
+      });
+      const { logs } = run(['build', N, RUN, '--head', SHA2, '--apply'], { gh, git: fakeGit({ ls }) });
+      assert.ok(logs.includes('post-check: #89 (build) FAILED remote-head'), logs.join('\n'));
+      assert.ok(logs.includes(`post-check: #89 park skipped — newer outcome by ${other} since`), logs.join('\n'));
+      assert.deepEqual(ghWrites(gh), []);
+    });
+
+    it('an outcome by an earlier run that predates the judged claim never skips the park (#91)', () => {
+      const ls = `${SHA1}\trefs/heads/feat/89-x\n`;
+      const gh = ghFor({
+        comments: [claimC('earlier-design', 0, 'design'), emitC('earlier-design', 1, 'ADVANCE → stage:queued'),
+          claimC(RUN, 2), emitC(RUN, 5)],
+      });
+      const { logs } = run(['build', N, RUN, '--head', SHA2, '--apply'], { gh, git: fakeGit({ ls }) });
+      assert.ok(logs.includes('post-check: #89 parked (+sdlc:needs-human)'), logs.join('\n'));
+      assert.equal(ghWrites(gh).length, 2);
+    });
+
+    describe('--idle <run-id> (#91)', () => {
+      const idle = (git, files) => {
+        const logs = [];
+        const gh = fakeExec();
+        runSdlc(['post-check', '--idle', RUN], { gh, git, files, log: (m) => logs.push(m) });
+        return { logs, gh };
+      };
+      it('unchanged status: pass, capture deleted, no gh call', () => {
+        const files = fakeFiles({ [CAP]: ' M a\n' });
+        const { logs, gh } = idle(fakeGit({ status: ' M a\n' }), files);
+        assert.deepEqual(logs, [
+          `post-check: idle ${RUN} main-checkout pass`,
+          `post-check: idle ${RUN} capture deleted`,
+        ]);
+        assert.ok(!files.store.has(CAP));
+        assert.deepEqual(files.ops.filter((o) => o[0] === 'rm'), [['rm', CAP]]);
+        assert.deepEqual(gh.calls, []);
+      });
+      it('changed status: warn plus one changed line per entry, capture deleted', () => {
+        const files = fakeFiles({ [CAP]: ' M gone\n' });
+        const { logs } = idle(fakeGit({ status: '?? stray\n' }), files);
+        assert.deepEqual(logs, [
+          `post-check: idle ${RUN} main-checkout warn — main checkout changed (1 entries added, 1 removed)`,
+          `post-check: idle ${RUN} main-checkout changed ?? stray`,
+          `post-check: idle ${RUN} main-checkout changed  M gone`,
+          `post-check: idle ${RUN} capture deleted`,
+        ]);
+        assert.ok(!files.store.has(CAP));
+      });
+      it('missing capture: unavailable, nothing deleted', () => {
+        const files = fakeFiles();
+        const { logs } = idle(fakeGit({ status: ' M a\n' }), files);
+        assert.deepEqual(logs, [`post-check: idle ${RUN} main-checkout unavailable — no status capture for this run-id`]);
+        assert.deepEqual(files.ops, []);
+      });
+    });
+
     it('refuses bad arguments before any call', () => {
       for (const argv of [
         ['build', N, RUN, '--head', 'XYZ'],
@@ -6822,6 +6993,9 @@ describe('post-pass checks and held findings (#89)', () => {
         ['build', N, 'unknown'],
         ['build', N],
         ['--capture'],
+        ['--idle'],
+        ['--idle', RUN, 'extra'],
+        ['--idle', '../x'],
       ]) {
         const gh = fakeExec();
         const git = fakeGit();
