@@ -370,7 +370,11 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   checks) parks the issue it held, and a cycle at its token cap spawns no more workers. An
   optional `TELEMETRY_ENV` records where the dispatcher's launch environment exports Claude Code
   cost and tool-error telemetry; the digest's telemetry line ties that series to cycles and lanes
-  ([adoption § 8a](Development_SdlcAdoption.md#8a-dispatch-telemetry-optional)).
+  ([adoption § 8a](Development_SdlcAdoption.md#8a-dispatch-telemetry-optional)). After each
+  worker returns, step 4 also runs five post-pass checks keyed off the trusted thread (main
+  checkout unchanged, claim before outcome, reported head is the remote head, intake sections
+  present, ship evidence at the audited SHA) and parks the issue on a failure; a held
+  security-sensitive finding goes to a private local file, never the tracker or the digest.
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
   filtered to one issue via `cycle-prep --issue <N>`. Because the dispatcher re-runs a lane
@@ -382,8 +386,8 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
 - **Attended.** [`sdlc/attended.md`](../sdlc/attended.md) is the operating procedure for a
   human-present session in which an agent acts as the dispatcher, one request per fresh session:
   what stays with the human, the session-start check, a maintenance cycle, running one issue with
-  `focus.md`, the checks after each worker, the queued gate, answering a PARK, the digest, and
-  building a held issue by hand. `dispatch.md` and `focus.md` stay binding; it adds no lane
+  `focus.md`, the queued gate, answering a PARK, the digest, and building a held issue by hand;
+  the checks after each worker now live in `dispatch.md`. `dispatch.md` and `focus.md` stay binding; it adds no lane
   behavior.
 - **Manual.** Paste a lane prompt into a session; it does one item, minting its own run-id for the
   claim comment. Claims deconflict per issue, so manual and scheduled runs coexist — which makes

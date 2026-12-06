@@ -436,6 +436,22 @@ fork on the `gh-issue` binding re-copies the binding and the core prompts; plain
 unchanged. The `ado-feature` and `ado-pbi` bindings do not support the op, so a fork using one of
 them does nothing: its dispatcher skips the check.
 
+**Dispatcher post-pass checks and held findings (#89).** A change a fork must act on. The
+dispatcher's step 4 now runs five checks on each non-IDLE worker pass and parks the issue on a
+failed one: the main checkout is as it was before the worker ran (a warning only, never a park),
+a trusted claim by the worker's run-id precedes its outcome, the reported head is the remote
+head, an intake ADVANCE left its two sections, and after ship every commit past the audited SHA
+is docs-only or a clean merge. The worker JSON result block gained two optional fields, `head`
+(build, verify and ship set it to the SHA they pushed) and `held_finding` (the detail of a held
+security-sensitive finding; the dispatcher writes it to an untracked local file and the digest
+carries only the path, never the detail). The `gh-issue` core adds `sdlc post-check` and
+`sdlc held-finding <issue> <run-id> [--file <path>]`, and `emit` writes `sdlc:head <sha>` on an
+audit ADVANCE. `sdlc/attended.md` shrinks to what needs a human in the session; its pasteable
+prompt is unchanged. A fork on the `gh-issue` binding re-copies the binding, the core prompts and
+the lane prompts; a worker that sets neither new field keeps working. The `ado-feature` and
+`ado-pbi` bindings do not support the ops, so a fork using one runs the five checks by hand
+with the same park rule.
+
 **Instance-layer profile (#86).** Non-breaking. The profile may now live at `.sdlc/PROFILE.md`
 outside the copied tree; when that file exists it takes precedence, and `sdlc/PROFILE.md` ships as
 a blank template. An existing filled `sdlc/PROFILE.md` keeps working unchanged: with no
