@@ -217,6 +217,9 @@ usually sound; most build failures are implementation or readiness, not "the des
 One-line result (a return value to the dispatcher, **not** a shell command — no redirects,
 no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 `BUILD: <#issue> → ADVANCE(verify)|BOUNCE(queued|design|intake)|PARK|CONTINUE — <reason>`.
+When this pass pushed the issue branch (ADVANCE or CONTINUE), set `head` in the JSON result
+block to the pushed SHA (`git rev-parse HEAD` after the push); the dispatcher checks it against
+the remote.
 
 ---
 

@@ -74,7 +74,10 @@ make an issue eligible in two lanes at once — two workers could claim it in on
 dispatcher parks it (`sdlc:needs-human`) for a human to pick: a snapshot can't adjudicate the
 right stage. `sdlc:wip` or `sdlc:needs-human` on a zero-stage issue means a worker died
 mid-transition; the same repair applies, unless the issue carries `sdlc:shipped` (then it stays
-on the integrity list for a human).
+on the integrity list for a human). One exception: `sdlc:shipped` + `sdlc:needs-human` without
+`sdlc:wip` on a zero-stage issue is a failed post-pass ship check's park (`sdlc post-check`,
+`sdlc/dispatch.md` per-lane step 4). It is not an integrity fault and stays off the list; the
+human answers the park before merging.
 
 The runtime check is a **hand-edit backstop**: the reference CLI's transition validation never
 creates a zero/dual-stage state, but labels edited by hand or by tooling outside the CLI still

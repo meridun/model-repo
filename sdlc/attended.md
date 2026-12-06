@@ -10,8 +10,9 @@ on an earlier conversation.
 [`dispatch.md`](dispatch.md) and [`focus.md`](focus.md) stay binding for every cycle that
 dispatches lanes. A maintenance cycle (below) is a deliberate subset of a `dispatch.md` cycle:
 Steps -1 to 0b (the pre-dispatch sequence), the close-sweep intake run, and the digest, with no
-per-lane fan-out. This file adds only what an attended session needs on top: what belongs to the
-human, what to check, and what to show.
+per-lane fan-out. This file adds only what needs a human in the session: what belongs to the
+human, answering a PARK on the human's word, the queued-gate walkthrough, building a held issue by
+hand, and what to show. The checks on each worker's pass are `dispatch.md`'s (per-lane step 4).
 
 ---
 
@@ -82,28 +83,13 @@ the default-branch update; commands run after it use the new code. Re-run `snaps
       pass duration cap (`dispatch.md` per-lane step 5): where the host offers a wait with a
       timeout, bound the wait by the worker's ceiling, and stop the worker past it.
    2. Apply the budget caps (`dispatch.md` per-lane step 5).
-   3. Self-heal check (`dispatch.md` per-lane step 4; gh-issue: `sdlc heal <lane>`).
-   4. Run the checks below.
-   5. Re-query per `focus.md` delta 2 (gh-issue: `sdlc lanes --issue <N>`) and read the `focus`
+   3. Self-heal, progress and post-pass checks, and any held finding, per `dispatch.md` per-lane
+      step 4 (gh-issue: `sdlc heal <lane>`, `sdlc heal <N> --progress`, `sdlc post-check …
+      --apply`; the capture before the spawn is per-lane step 3).
+   4. Re-query per `focus.md` delta 2 (gh-issue: `sdlc lanes --issue <N>`) and read the `focus`
       line to decide the next lane.
 5. **Stop** at `stage:queued`, PR open, PARK, BOUNCE, CONTINUE, CLOSE, IDLE (a lost claim race), or
    a cap trip — the rows of the `focus.md` table — and report.
-
-### Checks after each worker
-
-- The main checkout is as it was before the worker ran (`git status --short`).
-- The thread (`read`; gh-issue: `sdlc thread <N>`) shows a trusted claim by `<run-id>-<lane>`
-  before that worker's outcome record.
-- When the worker pushed a branch (build and ship always; any other lane that reports a push),
-  the head it reports is the head on the remote (`git ls-remote origin <branch>`).
-- After an intake ADVANCE: the issue's record has its `## Requirements` and
-  `## Acceptance criteria` sections.
-- After ship: the PR is open and not merged; read CI once, do not poll; the issue carries
-  `sdlc:shipped` and no stage marker; every branch commit after the audited SHA is confined to
-  `<DOCS_SINKS>` or `<LESSONS_DIR>` paths, or is a merge with no hand-resolved non-doc hunk (the
-  check ship's evidence-at-HEAD gate makes: `git log --name-only
-  <audit-sha>..origin/<branch> --not origin/<DEFAULT_BRANCH>`, and `git show --remerge-diff
-  <sha>` for each merge commit).
 
 ### The queued gate
 
@@ -127,7 +113,9 @@ A PARK is lifted only by the human. When they decide:
 3. Remove `sdlc:needs-human` (gh-issue: remove the label).
 4. Start a new focused cycle for the issue. A new cycle starts its token sum at zero.
 
-For a budget-cap park the worker's outcome stands as recorded; say so in the comment.
+For a budget-cap park the worker's outcome stands as recorded; say so in the comment. A
+post-pass check park (`dispatch.md` per-lane step 4) is answered like any PARK; on a shipped issue
+the human decides before merging, and removing `sdlc:needs-human` leaves it awaiting the merge.
 
 ### After the merge
 
@@ -142,7 +130,10 @@ End every cycle with the binding's digest (gh-issue: `sdlc digest`) and report t
 the form `dispatch.md` § Digest and `focus.md` delta 5 give: one line per lane run (issue,
 outcome, next stage, tokens), the cycle token total, each cap's bound value, every cap trip and
 what happened, queue depths, parked items, holds, and the stop reason. Add what the workers
-flagged and what was **not** verified.
+flagged and what was **not** verified. After a ship result, read the PR's CI once; do not poll.
+For each held finding the digest lists, read the file at its path to the human in the session;
+never paste its content into tracker text, a commit or a branch name. The human deletes the file
+after reading it.
 
 ## Building a held issue by hand
 
