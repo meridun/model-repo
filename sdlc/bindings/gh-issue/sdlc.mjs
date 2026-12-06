@@ -47,7 +47,12 @@
  *                                     issue or one on sdlc:hold or sdlc:shipped
  *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
  *                                     (each STALLED line ends `owner <run-id>` or `owner unknown`)
- *   sdlc git-maint [--apply]          fetch --prune (always), ff default branch, prune ancestry/squash-merged
+ *   sdlc post-check --capture <run-id>  snapshot the main checkout's status before a worker spawns
+ *   sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
+ *                                     the five post-pass checks on a worker's result (#89); --apply
+ *                                     parks on a fail, verify-before-write, and deletes the capture
+ *   sdlc held-finding <issue> <run-id>  private sink: stdin → .git/sdlc-held/<file>; prints the path only
+ *   sdlc git-maint [--apply]         fetch --prune (always), ff default branch, prune ancestry/squash-merged
  *                                     branches, PR state (dry run unless --apply)
  *   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json
  *                                     (drift-gated by a lockfile hash stamp; never inside a worktree, never npm ci)
@@ -1119,7 +1124,9 @@ export function openBlockers(blockedBy) {
  * `sdlc:hold` and not `sdlc:shipped`. `enrolSkipped` counts the zero-stage
  * issues left alone (`{ hold, untrusted, shipped }`, in that precedence); an
  * untrusted zero-stage issue is not an integrity fault. `sdlc:shipped` beside a
- * stage label changes nothing: the stage label wins.
+ * stage label changes nothing: the stage label wins. A zero-stage issue
+ * carrying `sdlc:shipped` and `sdlc:needs-human` but not `sdlc:wip` is the
+ * post-pass ship-check park (#89) and is not an integrity fault either.
  *
  * The blocked gate is re-evaluated from live edge state on every snapshot —
  * no sweep, window, or ack is involved — so a blocker closed by its PR merging
@@ -1162,9 +1169,17 @@ export function computeLanes(issues) {
     // Multiple stage labels are always corrupt. Zero is only corrupt when the
     // issue still carries a machine flag (wip/needs-human) — a stage-less open
     // issue is otherwise a legitimate state: post-ship awaiting PR merge
-    // (`sdlc:shipped`), or simply not (yet) in the pipeline.
+    // (`sdlc:shipped`), or simply not (yet) in the pipeline. The ship-check
+    // park below is the one flagged zero-stage state that is legitimate.
+    // One exemption (#89): zero stages + `sdlc:shipped` + `sdlc:needs-human`
+    // and no `sdlc:wip` is the post-pass ship-check park, awaiting a human
+    // before merge — not corrupt. A zero-stage `sdlc:wip` is a fault whatever
+    // else it carries.
+    const shipCheckPark =
+      issue.labels.includes(SHIPPED_LABEL) && issue.labels.includes('sdlc:needs-human')
+      && !issue.labels.includes(WIP_LABEL);
     const zeroButFlagged =
-      stages.length === 0 &&
+      stages.length === 0 && !shipCheckPark &&
       (issue.labels.includes(WIP_LABEL) || issue.labels.includes('sdlc:needs-human'));
     if (stages.length > 1 || zeroButFlagged) {
       integrity.push({ number: issue.number, stages });
@@ -2313,6 +2328,245 @@ export function discoveryRecordBody(runId, items) {
   return [`sdlc:discovery ${runId}`, '', ...lines].join('\n');
 }
 
+// --- Post-pass checks and held findings (#89) ----------------------------------
+
+/** `post-check --capture` files: one per in-flight worker, under the main checkout's `.git/`. */
+export const STATUS_CAPTURE_DIR = 'sdlc-status';
+/** `held-finding` files: never swept; the human deletes each after reading it. */
+export const HELD_FINDING_DIR = 'sdlc-held';
+/** The five post-pass checks, in report order. */
+export const POST_CHECKS = Object.freeze([
+  'main-checkout', 'claim-before-outcome', 'remote-head', 'intake-sections', 'ship-evidence',
+]);
+/** A head or audited SHA `post-check` accepts: 7 to 40 lowercase hex. */
+export const POST_CHECK_SHA = /^[0-9a-f]{7,40}$/;
+
+const CANONICAL_ISSUE = /^[1-9]\d*$/;
+
+/**
+ * The added and removed lines between two `git status --porcelain` outputs,
+ * compared as sets (order-insensitive; blank lines and a trailing `\r`
+ * ignored). Each list is sorted. Pure.
+ */
+export function diffStatusLines(before, after) {
+  const set = (text) => new Set(
+    String(text ?? '').split('\n').map((l) => l.replace(/\r$/, '')).filter((l) => l.trim() !== ''),
+  );
+  const a = set(before);
+  const b = set(after);
+  return {
+    added: [...b].filter((l) => !a.has(l)).sort(),
+    removed: [...a].filter((l) => !b.has(l)).sort(),
+  };
+}
+
+/**
+ * The newest trusted outcome record by `runId`: `{ outcome, to, createdAt,
+ * index }` (`index` into `comments`; `to` a valid stage or null), or null when
+ * that run-id posted none. Unlike `parseOutcomeRecords` no PARK boundary
+ * applies: a PARK is itself an outcome. Pure.
+ */
+export function findRunOutcome(comments, runId) {
+  const list = Array.isArray(comments) ? comments : [];
+  for (let i = list.length - 1; i >= 0; i--) {
+    const c = list[i];
+    if (!isTrustedComment(c)) continue;
+    const m = String(c?.body ?? '').split(/\r?\n/)[0].match(OUTCOME_MARKER);
+    if (!m || m[1] !== runId) continue;
+    return {
+      outcome: m[2],
+      to: m[3] && isValidStage(m[3]) ? m[3] : null,
+      createdAt: c.createdAt ?? null,
+      index: i,
+    };
+  }
+  return null;
+}
+
+/**
+ * Check 2: the newest trusted outcome record by `runId` is preceded, after the
+ * previous settle marker, by a trusted, non-superseded `sdlc:claim <runId> …`
+ * strictly older than it (`createdAt`; a tie fails). Returns `{ result,
+ * detail }` with `result` pass | fail | skip (no outcome record). Pure.
+ */
+export function checkClaimBeforeOutcome(comments, runId) {
+  const rec = findRunOutcome(comments, runId);
+  if (!rec) return { result: 'skip', detail: `no outcome record by ${formatOwner(runId)}` };
+  let claims = [];
+  for (const c of comments.slice(0, rec.index).filter(isTrustedComment)) {
+    const body = String(c.body ?? '');
+    if (CLAIM_SETTLE.test(body)) {
+      claims = [];
+      continue;
+    }
+    const m = body.match(/^sdlc:claim\s+(\S+)/);
+    if (!m || SUPERSEDED_CLAIM.test(body)) continue;
+    claims.push({ runId: m[1], createdAt: c.createdAt ?? null });
+  }
+  const ok = claims.some((c) => c.runId === runId && c.createdAt && rec.createdAt
+    && c.createdAt < rec.createdAt);
+  return ok
+    ? { result: 'pass', detail: null }
+    : { result: 'fail', detail: `no trusted claim by ${formatOwner(runId)} before its outcome` };
+}
+
+/**
+ * The issue branches in a `git ls-remote --heads origin` output:
+ * `[{ branch, sha }]` for each ref `refs/heads/<name>` whose name passes
+ * `isIssueBranch(name, issue)`. Pure.
+ */
+export function issueBranchHeads(lsRemoteOut, issue) {
+  return String(lsRemoteOut ?? '').split(/\r?\n/)
+    .map((line) => line.trim().match(/^([0-9a-f]{40})\s+refs\/heads\/(\S+)$/))
+    .filter((m) => m && isIssueBranch(m[2], issue))
+    .map((m) => ({ branch: m[2], sha: m[1] }));
+}
+
+/**
+ * Check 3: the head a worker reported is the remote head of one of the
+ * issue's branches (`sha` a prefix of it). No issue branch on the remote →
+ * unavailable. Pure.
+ */
+export function matchRemoteHead(lsRemoteOut, issue, sha) {
+  const heads = issueBranchHeads(lsRemoteOut, issue);
+  if (!heads.length) return { result: 'unavailable', detail: 'no issue branch on origin' };
+  const want = String(sha ?? '').toLowerCase();
+  const hit = POST_CHECK_SHA.test(want) ? heads.find((h) => h.sha.startsWith(want)) : null;
+  if (hit) return { result: 'pass', detail: `remote head of ${hit.branch}` };
+  return {
+    result: 'fail',
+    detail: `reported head ${want.slice(0, 7)} is not the remote head of `
+      + heads.map((h) => h.branch).join(', '),
+  };
+}
+
+/** The two headings check 4 requires, each at column 0 exactly as written. */
+export const INTAKE_HEADINGS = Object.freeze(['## Requirements', '## Acceptance criteria']);
+
+/**
+ * Check 4: after an intake ADVANCE the body holds a line that is exactly
+ * `## Requirements` and one exactly `## Acceptance criteria` (column 0,
+ * trailing whitespace ignored, case as written) outside fenced blocks.
+ * Stricter than `findOpenMarkers` on purpose: no indent, no setext — a
+ * doubtful heading fails, which parks. Pure.
+ */
+export function checkIntakeHeadings(body) {
+  const lines = stripFencedBlocks(body).split('\n').map((l) => l.replace(/\s+$/, ''));
+  const missing = INTAKE_HEADINGS.filter((h) => !lines.includes(h));
+  return { result: missing.length ? 'fail' : 'pass', missing };
+}
+
+/**
+ * Whether a repo-relative `file` is under one of `docPaths`: equal to it, under
+ * it as a directory (a value ending `/`, or any value as prefix + `/`), or
+ * matched by it as a glob whose `*` matches within one path segment. Pure.
+ */
+export function matchDocPath(file, docPaths) {
+  const f = String(file ?? '');
+  if (!f) return false;
+  return (docPaths ?? []).some((raw) => {
+    const p = String(raw ?? '');
+    if (!p) return false;
+    if (p.includes('*')) {
+      const re = p.split('*').map((s) => s.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('[^/]*');
+      return new RegExp(`^${re}$`).test(f);
+    }
+    if (p.endsWith('/')) return f.startsWith(p);
+    return f === p || f.startsWith(`${p}/`);
+  });
+}
+
+/**
+ * Check 5's commit rule (`lanes/ship.md` evidence-at-HEAD): every commit after
+ * the audited SHA touches only doc paths, or is a merge whose hand-resolved
+ * paths (`remergePaths[sha]`, from `git show --remerge-diff --name-only`; an
+ * empty list is a clean merge) are all doc paths. `commits` is
+ * `[{ sha, parents:[], files:[] }]`. A merge whose `remergePaths[sha]` is null
+ * or missing (old git) is judged on its own `files` instead, so any non-doc
+ * path there fails it as un-reviewed. Returns `{ result: pass|fail,
+ * offending: [sha] }`. Pure.
+ */
+export function classifyShipCommits(commits, remergePaths, docPaths) {
+  const offending = [];
+  for (const c of commits ?? []) {
+    const isMerge = (c.parents ?? []).length > 1;
+    const resolved = isMerge ? remergePaths?.[c.sha] : null;
+    const files = isMerge && Array.isArray(resolved) ? resolved : (c.files ?? []);
+    if (!files.every((f) => matchDocPath(f, docPaths))) offending.push(c.sha);
+  }
+  return { result: offending.length ? 'fail' : 'pass', offending };
+}
+
+/**
+ * The audited SHA: the `sdlc:head` attribute directly under the newest trusted
+ * `sdlc:emit <run-id> ADVANCE → stage:ship` record (only audit advances to
+ * ship). Its head `unknown` or malformed → null; an older record is never used
+ * in its place. Pure.
+ */
+export function auditedHeadFrom(comments) {
+  const list = (Array.isArray(comments) ? comments : []).filter(isTrustedComment);
+  for (let i = list.length - 1; i >= 0; i--) {
+    const lines = String(list[i].body ?? '').split(/\r?\n/);
+    const m = lines[0].match(OUTCOME_MARKER);
+    if (!m || m[2] !== 'ADVANCE' || m[3] !== 'ship') continue;
+    for (const line of lines.slice(1)) {
+      const a = line.match(OUTCOME_ATTR);
+      if (!a) break;
+      if (a[1] === 'head') return FULL_SHA.test(a[2]) ? a[2] : null;
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Verify-before-write for a post-check park: `{ write, reason }` from the
+ * issue's state, labels and live owner read immediately before the write.
+ * Skips a closed issue, one already `sdlc:needs-human`, and one locked by a
+ * run other than `runId` (owner unknown counts as another). A stage-less
+ * issue is not skipped: a failed ship check parks the shipped issue on
+ * purpose. Pure.
+ */
+export function planPostCheckPark({ state, labels, owner } = {}, runId) {
+  const names = labels ?? [];
+  if (String(state ?? '').toUpperCase() !== 'OPEN') return { write: false, reason: 'issue is not open' };
+  if (names.includes('sdlc:needs-human')) return { write: false, reason: 'already sdlc:needs-human' };
+  if (names.includes(WIP_LABEL) && owner !== runId) {
+    return { write: false, reason: `claimed by ${formatOwner(owner)} since` };
+  }
+  return { write: true, reason: null };
+}
+
+/** One check's report line: `post-check: #<n> (<lane>) <check> <result>[ — <detail>]`. Pure. */
+export function formatPostCheckLine(issue, lane, check, { result, detail } = {}) {
+  return `post-check: #${Number(issue)} (${lane}) ${check} ${result}${detail ? ` — ${oneLine(detail)}` : ''}`;
+}
+
+function requirePathParts(issue, runId, op) {
+  if (issue !== null && !CANONICAL_ISSUE.test(String(issue))) {
+    throw new SdlcError(`${op}: issue number must be a positive integer without leading zeros, got "${issue}"`);
+  }
+  if (!isValidRunId(runId)) {
+    throw new SdlcError(`${op}: invalid run-id "${oneLine(String(runId ?? '')).slice(0, 60)}"`);
+  }
+}
+
+/** `<main>/.git/sdlc-status/<run-id>.txt`; refuses an invalid run-id. Pure. */
+export function statusCapturePath(mainRoot, runId) {
+  requirePathParts(null, runId, 'post-check');
+  return path.join(mainRoot, '.git', STATUS_CAPTURE_DIR, `${runId}.txt`);
+}
+
+/**
+ * `<main>/.git/sdlc-held/<yyyymmddThhmmssZ>-<issue>-<run-id>.md` (UTC);
+ * refuses a non-canonical issue or an invalid run-id. Pure.
+ */
+export function heldFindingPath(mainRoot, issue, runId, now) {
+  requirePathParts(String(issue), runId, 'held-finding');
+  const stamp = new Date(now).toISOString().replace(/[-:]/g, '').replace(/\.\d+Z$/, 'Z');
+  return path.join(mainRoot, '.git', HELD_FINDING_DIR, `${stamp}-${issue}-${runId}.md`);
+}
+
 // --- I/O boundary: gh / git executors (injectable for tests) -------------------
 
 // 64 MB buffer: a GraphQL page of 100 issues with bodies can exceed Node's 1 MB
@@ -2842,7 +3096,11 @@ function cmdEmit(args, { gh, log }) {
   // ended by the blank line before the body. Absent attributes leave the
   // comment exactly as before.
   const attrs = [];
-  if (outcome === 'CONTINUE') attrs.push(`sdlc:head ${fetchBranchHead(gh, issue) ?? 'unknown'}`);
+  // Audit's ADVANCE records the audited head too (#89): audit never commits, so
+  // the remote head now is the SHA it reviewed — the post-pass ship check's base.
+  if (outcome === 'CONTINUE' || (outcome === 'ADVANCE' && currentStage(labels) === 'audit')) {
+    attrs.push(`sdlc:head ${fetchBranchHead(gh, issue) ?? 'unknown'}`);
+  }
   if (failureClass !== null) attrs.push(`sdlc:class ${failureClass}`);
   const head = [marker, ...attrs].join('\n');
 
@@ -3703,6 +3961,336 @@ function cmdHeal(rawArgs, { gh, log }) {
   for (const number of stalled) {
     log(`heal: #${number} (${lane}) ${HEAL_STALLED} ${ownerNote(gh, number)}`);
   }
+}
+
+const POST_CHECK_USAGE =
+  'post-check --capture <run-id> | post-check <lane> <issue> <run-id> [--head <sha>] '
+  + '[--audited-sha <sha>] [--doc-path <path>]... [--apply]';
+
+/** A `--doc-path` value: repo-relative, no `..` segment, no backslash, not absolute. */
+function isSafeDocPath(p) {
+  return typeof p === 'string' && p !== '' && !/^[\\/]/.test(p) && !/^[A-Za-z]:/.test(p)
+    && !p.includes('\\') && !p.split('/').includes('..') && !LINE_BREAK.test(p);
+}
+
+/** The main checkout's root for `post-check` / `held-finding`; refuses when unresolvable. */
+function requireMainRoot(git, op) {
+  const main = resolveMainCheckout(git);
+  if (main.error) {
+    throw new SdlcError(`${op} refused: could not resolve the main checkout (${main.error})`);
+  }
+  return main.root;
+}
+
+/** Parse `git log --format=%x00%H %P --name-only` output into `[{ sha, parents, files }]`. */
+function parseNameOnlyLog(out) {
+  return String(out ?? '').split('\0').filter((chunk) => chunk.trim() !== '').map((chunk) => {
+    const lines = chunk.split(/\r?\n/);
+    const [sha, ...parents] = lines[0].trim().split(/\s+/);
+    return { sha, parents, files: lines.slice(1).map((l) => l.trim()).filter(Boolean) };
+  });
+}
+
+/**
+ * Check 5 (ship-evidence) I/O: labels, PR state, and the commits after the
+ * audited SHA. Returns `{ result, detail }`; any sub-check failing fails, else
+ * any missing input makes it unavailable.
+ */
+function runShipEvidence({ gh, gitm, issue, labels, comments, auditedFlag, docPaths }) {
+  const fails = [];
+  const missing = [];
+  if (!labels.includes(SHIPPED_LABEL) || stagesOf(labels).length) {
+    fails.push(`labels are not ${SHIPPED_LABEL} with no stage label`);
+  }
+  const audited = auditedFlag ?? auditedHeadFrom(comments);
+  if (!audited) missing.push('no audited SHA');
+  if (!docPaths.length) missing.push('no --doc-path');
+  let branch = null;
+  try {
+    const heads = issueBranchHeads(gitm(['ls-remote', '--heads', 'origin']), issue)
+      .filter((h) => h.branch !== `docs/${Number(issue)}-design`);
+    if (heads.length === 1) branch = heads[0].branch;
+    else missing.push(`${heads.length} issue branches on origin`);
+  } catch {
+    missing.push('ls-remote failed');
+  }
+  if (branch) {
+    try {
+      const state = String(gh(['pr', 'view', branch, '--json', 'state', '--jq', '.state'])).trim();
+      if (state !== 'OPEN') fails.push(`PR is ${state || 'missing'}`);
+    } catch {
+      missing.push('PR state unreadable');
+    }
+  }
+  if (branch && audited && docPaths.length) {
+    try {
+      gitm(['fetch', 'origin', '--quiet']);
+      const commits = parseNameOnlyLog(gitm([
+        'log', '--format=%x00%H %P', '--name-only', `${audited}..origin/${branch}`,
+        '--not', `origin/${DEFAULT_BRANCH}`,
+      ]));
+      const remerge = {};
+      for (const c of commits.filter((x) => x.parents.length > 1)) {
+        try {
+          remerge[c.sha] = gitm(['show', '--remerge-diff', '--format=', '--name-only', c.sha])
+            .split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+        } catch {
+          // Old git: judge the merge on its first-parent diff, un-reviewed (lanes/ship.md).
+          remerge[c.sha] = null;
+          try {
+            c.files = gitm(['diff', '--name-only', `${c.sha}^1`, c.sha])
+              .split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+          } catch {
+            c.files = ['(unreadable merge)'];
+          }
+        }
+      }
+      const verdict = classifyShipCommits(commits, remerge, docPaths);
+      if (verdict.result === 'fail') {
+        fails.push(`non-doc commits after ${audited.slice(0, 7)}: `
+          + verdict.offending.map((s) => s.slice(0, 7)).join(', '));
+      }
+    } catch {
+      missing.push('commit history unreadable');
+    }
+  }
+  if (fails.length) return { result: 'fail', detail: fails.join('; ') };
+  if (missing.length) return { result: 'unavailable', detail: missing.join('; ') };
+  return { result: 'pass', detail: null };
+}
+
+/**
+ * `sdlc post-check` (#89): the dispatcher's five post-pass checks on one
+ * non-IDLE worker result.
+ *
+ *   post-check --capture <run-id>   write the main checkout's `git status
+ *                                    --porcelain` to `.git/sdlc-status/<run-id>.txt`
+ *                                    (run immediately before the worker spawns)
+ *   post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>]
+ *              [--doc-path <p>]... [--apply]
+ *
+ * Prints one line per check (`POST_CHECKS` order), the main-checkout changed
+ * entries, a verdict line and `notes` lines for warn/unavailable. Only `fail`
+ * parks, and only with `--apply` (verify-before-write, `planPostCheckPark`);
+ * the park comment names check names only. With `--apply` the capture file is
+ * then deleted unless the worker still holds its lock. Exit 0 unless refused.
+ */
+function cmdPostCheck(args, { gh, git, log, files }) {
+  if (args[0] === '--capture') {
+    if (args.length !== 2) throw new SdlcError(`post-check: usage: ${POST_CHECK_USAGE}`);
+    const runId = args[1];
+    requirePathParts(null, runId, 'post-check');
+    const mainRoot = requireMainRoot(git, 'post-check');
+    const status = git(['-C', mainRoot, 'status', '--porcelain']);
+    const file = statusCapturePath(mainRoot, runId);
+    files.mkdirSync(path.dirname(file), { recursive: true });
+    files.writeFileSync(file, status);
+    const n = diffStatusLines('', status).added.length;
+    log(`post-check: captured main-checkout status for ${runId} (${n} entries)`);
+    return;
+  }
+
+  const flags = { '--head': null, '--audited-sha': null };
+  const docPaths = [];
+  let apply = false;
+  const positional = [];
+  for (let i = 0; i < args.length; i++) {
+    const a = args[i];
+    if (a === '--apply') apply = true;
+    else if (a === '--doc-path') docPaths.push(args[++i]);
+    else if (a in flags) flags[a] = args[++i] ?? '';
+    else if (a.startsWith('--')) throw new SdlcError(`post-check: unknown flag "${oneLine(a).slice(0, 40)}"; usage: ${POST_CHECK_USAGE}`);
+    else positional.push(a);
+  }
+  if (positional.length !== 3) throw new SdlcError(`post-check: usage: ${POST_CHECK_USAGE}`);
+  const [lane, issueArg, runId] = positional;
+  if (!WORKER_LANES.includes(lane)) {
+    throw new SdlcError(`post-check: unknown lane "${oneLine(lane).slice(0, 40)}" (valid: ${WORKER_LANES.join(', ')})`, { next: NEXT_PICK_LISTED });
+  }
+  const issue = String(issueArg).replace(/^#/, '');
+  requirePathParts(issue, runId, 'post-check');
+  for (const [flag, value] of Object.entries(flags)) {
+    if (value !== null && !POST_CHECK_SHA.test(value)) {
+      throw new SdlcError(`post-check: ${flag} must be 7 to 40 lowercase hex characters`);
+    }
+  }
+  for (const p of docPaths) {
+    if (!isSafeDocPath(p)) {
+      throw new SdlcError('post-check: --doc-path must be a repo-relative path with forward slashes and no ".." segment');
+    }
+  }
+
+  let info;
+  let comments;
+  try {
+    info = fetchIssueTrust(gh, issue);
+    if (!Number.isInteger(info.number) || !info.state) throw new Error('not an issue payload');
+    comments = fetchLockComments(gh, issue);
+    if (!Array.isArray(comments)) throw new Error('comments are not a list');
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`post-check refused: could not read #${issue} (${why}); nothing written`, {
+      next: 'retry once; if it persists, check `gh` auth and record the check as not run.',
+    });
+  }
+
+  const resolved = resolveMainCheckout(git);
+  const mainRoot = resolved.root ?? null;
+  const gitm = (a) => git(mainRoot ? ['-C', mainRoot, ...a] : a);
+  const results = {};
+  let skipAll = null;
+  let stillLocked = false;
+  if (info.labels.includes(WIP_LABEL)) {
+    let owner = null;
+    try {
+      owner = liveClaimOwner(comments, lastUnlabeledAt(fetchTimeline(gh, issue), WIP_LABEL));
+    } catch {
+      owner = liveClaimOwner(comments);
+    }
+    if (owner === runId) {
+      stillLocked = true;
+      skipAll = "still locked (self-heal's domain)";
+    }
+  }
+  const outcome = skipAll ? null : findRunOutcome(comments, runId);
+  if (!skipAll && !outcome) skipAll = `no outcome record by ${runId}`;
+
+  const changed = [];
+  if (skipAll) {
+    for (const check of POST_CHECKS) results[check] = { result: 'skip', detail: skipAll };
+  } else {
+    // 1. main-checkout — never fails: a human may edit the main checkout meanwhile.
+    let captured = null;
+    try {
+      if (mainRoot) captured = files.readFileSync(statusCapturePath(mainRoot, runId), 'utf8');
+    } catch {
+      captured = null;
+    }
+    if (captured === null) {
+      results['main-checkout'] = { result: 'unavailable', detail: 'no status capture for this run-id' };
+    } else {
+      try {
+        const diff = diffStatusLines(captured, gitm(['status', '--porcelain']));
+        if (!diff.added.length && !diff.removed.length) {
+          results['main-checkout'] = { result: 'pass', detail: null };
+        } else {
+          results['main-checkout'] = {
+            result: 'warn',
+            detail: `main checkout changed (${diff.added.length} entries added, ${diff.removed.length} removed)`,
+          };
+          changed.push(...diff.added, ...diff.removed);
+        }
+      } catch {
+        results['main-checkout'] = { result: 'unavailable', detail: 'git status failed' };
+      }
+    }
+    // 2. claim-before-outcome
+    results['claim-before-outcome'] = checkClaimBeforeOutcome(comments, runId);
+    // 3. remote-head
+    if (flags['--head'] === null) {
+      results['remote-head'] = { result: 'skip', detail: 'no head reported' };
+    } else {
+      try {
+        results['remote-head'] = matchRemoteHead(gitm(['ls-remote', '--heads', 'origin']), issue, flags['--head']);
+      } catch {
+        results['remote-head'] = { result: 'unavailable', detail: 'ls-remote failed' };
+      }
+    }
+    // 4. intake-sections
+    if (lane === 'intake' && outcome.outcome === 'ADVANCE') {
+      const h = checkIntakeHeadings(info.body);
+      results['intake-sections'] = h.result === 'pass'
+        ? { result: 'pass', detail: null }
+        : { result: 'fail', detail: `missing heading(s) ${h.missing.join(', ')} at line start` };
+    } else {
+      results['intake-sections'] = { result: 'skip', detail: 'not an intake ADVANCE' };
+    }
+    // 5. ship-evidence
+    if (lane === 'ship' && outcome.outcome === 'ADVANCE' && outcome.to === null) {
+      results['ship-evidence'] = runShipEvidence({
+        gh, gitm, issue, labels: info.labels, comments, auditedFlag: flags['--audited-sha'], docPaths,
+      });
+    } else {
+      results['ship-evidence'] = { result: 'skip', detail: "not ship's terminal ADVANCE" };
+    }
+  }
+
+  for (const check of POST_CHECKS) log(formatPostCheckLine(issue, lane, check, results[check]));
+  for (const entry of changed) log(`post-check: #${issue} (${lane}) main-checkout changed ${oneLine(entry)}`);
+  const failed = POST_CHECKS.filter((c) => results[c].result === 'fail');
+  log(failed.length
+    ? `post-check: #${issue} (${lane}) FAILED ${failed.join(', ')}`
+    : `post-check: #${issue} (${lane}) OK`);
+  for (const check of POST_CHECKS.filter((c) => ['warn', 'unavailable'].includes(results[c].result))) {
+    const r = results[check];
+    log(`post-check: #${issue} (${lane}) notes ${check}: ${r.result}${r.detail ? ` — ${oneLine(r.detail)}` : ''}`);
+  }
+  if (!apply) return;
+
+  if (failed.length) {
+    // Verify-before-write: re-read state, labels and the live owner now.
+    let plan;
+    try {
+      const live = fetchIssueTrust(gh, issue);
+      const owner = live.labels.includes(WIP_LABEL)
+        ? fetchLiveOwner(gh, issue, fetchTimeline(gh, issue))
+        : null;
+      plan = planPostCheckPark({ state: live.state, labels: live.labels, owner }, runId);
+    } catch (err) {
+      plan = { write: false, reason: `could not re-read #${issue}` };
+    }
+    if (plan.write) {
+      gh(['issue', 'edit', issue, '--add-label', 'sdlc:needs-human']);
+      gh(['issue', 'comment', issue, '--body',
+        `sdlc-dispatch: post-pass check failed — ${failed.join(', ')} (worker ${runId}); parked for human review.`]);
+      log(`post-check: #${issue} parked (+sdlc:needs-human)`);
+    } else {
+      log(`post-check: #${issue} park skipped — ${plan.reason}`);
+    }
+  }
+  if (!stillLocked && mainRoot) {
+    try {
+      files.rmSync(statusCapturePath(mainRoot, runId), { force: true });
+    } catch (err) {
+      log(`post-check: #${issue} capture not deleted — ${oneLine(String(err.message).split('\n')[0])}`);
+    }
+  }
+}
+
+/**
+ * `sdlc held-finding <issue> <run-id>` (#89): the private sink for a worker's
+ * held security-sensitive finding. Reads the detail from stdin, writes it
+ * verbatim to `<main>/.git/sdlc-held/<utc>-<issue>-<run-id>.md` (exclusive
+ * create, mode 0o600 — best-effort on Windows) and prints only the path. No
+ * `gh` call, no git write: the detail never reaches the tracker or stdout.
+ */
+function cmdHeldFinding(args, { git, log, files, readStdin, now }) {
+  if (args.length !== 2) {
+    throw new SdlcError('held-finding requires an issue and a run-id: sdlc held-finding <issue> <run-id> (detail on stdin)');
+  }
+  const issue = String(args[0]).replace(/^#/, '');
+  const runId = args[1];
+  requirePathParts(issue, runId, 'held-finding');
+  const mainRoot = requireMainRoot(git, 'held-finding');
+  const detail = String(readStdin() ?? '');
+  if (detail.trim() === '') {
+    throw new SdlcError('held-finding refused: no detail on stdin; nothing written', {
+      next: "pipe the worker's held_finding text to this command.",
+    });
+  }
+  const file = heldFindingPath(mainRoot, issue, runId, now());
+  files.mkdirSync(path.dirname(file), { recursive: true });
+  try {
+    files.writeFileSync(file, detail, { flag: 'wx', mode: 0o600 });
+  } catch (err) {
+    if (err?.code === 'EEXIST') {
+      throw new SdlcError(`held-finding refused: ${file} already exists; nothing written`, {
+        next: 'rerun in a second; the file name carries the UTC second.',
+      });
+    }
+    throw err;
+  }
+  log(`held-finding: #${issue} held at ${file}`);
 }
 
 /**
@@ -4775,6 +5363,11 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc heal     [<lane>] [<issue>] [--progress]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
                                     each STALLED line ends "owner <run-id>" or "owner unknown";
                                     --progress (issue forms) adds progress-stall lines, "progress OK" or "progress unavailable"
+  sdlc post-check --capture <run-id>  snapshot the main checkout's git status before a worker spawns (.git/${STATUS_CAPTURE_DIR}/)
+  sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
+                                    the five post-pass checks on a worker's result; --apply parks on a fail
+                                    (verify-before-write) and deletes the capture
+  sdlc held-finding <issue> <run-id>  write a held finding's detail (stdin) to .git/${HELD_FINDING_DIR}/; prints the path only
   sdlc git-maint [--apply]          fetch --prune (always), ff ${DEFAULT_BRANCH}, prune ancestry/squash-merged branches, PR state (dry run unless --apply)
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)
   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed
@@ -4806,6 +5399,8 @@ const COMMANDS = {
   'maint-release': cmdMaintRelease,
   lanes: cmdLanes,
   heal: cmdHeal,
+  'post-check': cmdPostCheck,
+  'held-finding': cmdHeldFinding,
   'git-maint': cmdGitMaint,
   'node-modules': cmdNodeModules,
   'worktree-sweep': cmdWorktreeSweep,
@@ -4829,6 +5424,9 @@ export function runSdlc(argv, deps = {}) {
     log = (msg) => console.log(msg),
     root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..'),
     statSize,
+    files = fs,
+    readStdin = () => fs.readFileSync(0, 'utf8'),
+    now = () => new Date(),
   } = deps;
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h') {
@@ -4839,7 +5437,7 @@ export function runSdlc(argv, deps = {}) {
   if (!handler) {
     throw new SdlcError(`unknown command "${command}"`, { verbatimTail: `\n${USAGE}` });
   }
-  handler(rest, { gh, git, npm, log, statSize }, root);
+  handler(rest, { gh, git, npm, log, statSize, files, readStdin, now }, root);
 }
 
 // Only run when invoked directly, so tests can import the pure helpers.
