@@ -70,6 +70,12 @@ Apply `<AUDIT_STANCE>` **inline**, adversarially. Never spawn or delegate it. Sk
   `stage:ship`, remove `sdlc:wip`. Comment the **audit report**: what was reviewed — including the
   **branch HEAD SHA the diff was taken at** (ship checks later commits against it) — findings with
   severity, and anything ship should carry into the docs fan-out (e.g. a security-relevant rule).
+  Pass that same full SHA to `emit` as its **audited-SHA input** (gh-issue: `--audited-sha <sha>`):
+  the outcome records it as the audited head, and the op refuses, writing nothing, when the
+  branch's remote head is no longer that SHA or cannot be read — your claim stays live. On a
+  mismatch (a push landed after your review), re-review the diff at the new head once and emit
+  again with its SHA; a second mismatch is a **PARK** (someone keeps pushing to a branch under
+  audit). An unreadable head that persists after one retry is a PARK too.
 - **BOUNCE → `stage:build`** — a blocking, fixable defect: a missing authz check, unvalidated input, an
   injection surface, a single-actor assumption, an invariant violation. Swap `stage:audit` →
   `stage:build`, remove `sdlc:wip`, comment the specific finding (**file:line** + fix direction).
