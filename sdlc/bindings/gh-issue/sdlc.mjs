@@ -1552,36 +1552,70 @@ export function mintRunId(now = new Date(), hex = null) {
  * branch. Pure — the caller still re-confirms each with
  * `git merge-base --is-ancestor` before deleting.
  */
-export function planBranchPrune(mergedBranches, currentBranch) {
-  const keep = new Set([DEFAULT_BRANCH, PROD_BRANCH, currentBranch]);
-  return (mergedBranches ?? [])
+export function planBranchPrune(mergedBranches, currentBranch, heldBranches = []) {
+  const entries = (mergedBranches ?? [])
     .map((line) => {
       // `git branch` marks the current branch with `* ` and a branch checked
       // out in a linked worktree with `+ `. Capture the marker + name.
-      const m = line.match(/^([*+]?)\s*(\S+)/);
+      const m = String(line).match(/^([*+]?)\s*(\S+)/);
       return m ? { marker: m[1], name: m[2] } : null;
     })
-    .filter((b) => b && b.name)
+    .filter((b) => b && b.name);
+  const keep = pruneKeepSet(currentBranch, heldBranches, entries);
+  return entries
     // A `+ ` worktree-held branch is off-limits: `git branch -D` refuses it,
     // exactly like the current branch — never a prune candidate.
     .filter((b) => b.marker !== '+')
     .map((b) => b.name)
-    .filter((b) => !keep.has(b));
+    .filter((b) => !keep.has(b.toLowerCase()));
 }
 
-/** Branch names whose upstream shows `[gone]` in `git branch -vv` output. Pure. */
-export function parseGoneBranches(branchVvOutput, currentBranch) {
-  const keep = new Set([DEFAULT_BRANCH, PROD_BRANCH, currentBranch]);
+/**
+ * The case-folded names no prune may delete (#103): the default, prod and
+ * current branches, every branch checked out in any worktree (`heldBranches`,
+ * from `worktreeBranches`), and every `*`/`+`-marked entry. On a
+ * case-insensitive filesystem `FIX/17-x` and a checked-out `fix/17-x` share one
+ * ref path, so deleting the twin deletes the held branch. Folding on every
+ * platform only ever spares a branch — the safe direction.
+ */
+function pruneKeepSet(currentBranch, heldBranches, entries) {
+  const names = [DEFAULT_BRANCH, PROD_BRANCH, currentBranch, ...(heldBranches ?? [])];
+  for (const e of entries) if (e.marker) names.push(e.name);
+  return new Set(names.filter((s) => typeof s === 'string' && s).map((s) => s.toLowerCase()));
+}
+
+/**
+ * Branch names whose upstream shows `[gone]` in `git branch -vv` output, minus
+ * every case-folded name `pruneKeepSet` holds (#103). Pure.
+ */
+export function parseGoneBranches(branchVvOutput, currentBranch, heldBranches = []) {
+  const entries = [];
   const gone = [];
   for (const line of (branchVvOutput ?? '').split(/\r?\n/)) {
     if (!line.trim()) continue;
     // `  branch  <sha> [origin/branch: gone] msg` — leading `* ` marks the
     // current branch, `+ ` a branch checked out in a linked worktree.
+    const any = line.match(/^([*+]?)\s*(\S+)/);
+    if (any) entries.push({ marker: any[1], name: any[2] });
     const m = line.match(/^([*+]?)\s*(\S+)\s+[0-9a-f]+\s+\[[^\]]*: gone\]/);
     // Skip `+ ` worktree-held branches: `git branch -D` refuses them.
-    if (m && m[1] !== '+' && !keep.has(m[2])) gone.push(m[2]);
+    if (m && m[1] !== '+') gone.push(m[2]);
   }
-  return gone;
+  const keep = pruneKeepSet(currentBranch, heldBranches, entries);
+  return gone.filter((b) => !keep.has(b.toLowerCase()));
+}
+
+/**
+ * The branches checked out in every worktree, for git-maint's prune guard
+ * (#103): `{ branches }`, or `{ error }` (first line) when the list can't be
+ * read — the caller then prunes nothing (fail closed).
+ */
+function readHeldBranches(git) {
+  try {
+    return { branches: worktreeBranches(git(['worktree', 'list', '--porcelain'])) };
+  } catch (err) {
+    return { error: oneLine(String(err.message).split('\n')[0]) };
+  }
 }
 
 /**
@@ -1658,6 +1692,65 @@ export function parseWorktrees(porcelain, mainRoot, platform = process.platform)
     if (issue !== null) trees.push({ path: wtPath, branch, issue });
   }
   return trees;
+}
+
+/**
+ * Every block of `git worktree list --porcelain` as `{ path, branch, detached }`
+ * (main checkout included; `branch` is null for a detached or bare block). Pure.
+ */
+function worktreeBlocks(porcelain) {
+  const blocks = [];
+  for (const block of String(porcelain ?? '').split(/\r?\n\r?\n/)) {
+    let wtPath = null;
+    let branch = null;
+    let detached = false;
+    for (const line of block.split(/\r?\n/)) {
+      if (line.startsWith('worktree ')) wtPath = line.slice('worktree '.length).trim();
+      else if (line.startsWith('branch ')) {
+        branch = line.slice('branch '.length).trim().replace(/^refs\/heads\//, '');
+      } else if (line === 'detached') detached = true;
+    }
+    if (wtPath) blocks.push({ path: wtPath, branch, detached });
+  }
+  return blocks;
+}
+
+/**
+ * The branch checked out in every worktree `git worktree list --porcelain`
+ * names, main checkout included; detached and bare blocks contribute nothing
+ * (#103). git-maint's prune guard holds these, case-folded. Pure.
+ *
+ * @param {string} porcelain raw `git worktree list --porcelain` output
+ * @returns {string[]}
+ */
+export function worktreeBranches(porcelain) {
+  return worktreeBlocks(porcelain).map((b) => b.branch).filter(Boolean);
+}
+
+/**
+ * What `sdlc worktree <issue> <branch>` finds already registered (#103):
+ * - `same` — `<WORKTREE_ROOT>/<issue>` is registered on exactly `branch`;
+ * - `other-branch` / `detached` — that tree is registered on something else;
+ * - `held-elsewhere` — `branch` (compared case-folded) is checked out in a
+ *   different worktree, so `git worktree add` would fail;
+ * - `none` — neither.
+ * Directory existence is the caller's check. Pure.
+ *
+ * @returns {{ kind: 'same'|'other-branch'|'detached'|'held-elsewhere'|'none', path?: string, branch?: string }}
+ */
+export function findWorktreeFor(porcelain, mainRoot, issue, branch, platform = process.platform) {
+  const blocks = worktreeBlocks(porcelain);
+  const n = Number(issue);
+  const own = blocks.find((b) => matchIssueWorktree(b.path, mainRoot, platform) === n);
+  if (own) {
+    if (own.branch === branch) return { kind: 'same', path: own.path };
+    if (!own.branch) return { kind: 'detached', path: own.path };
+    return { kind: 'other-branch', path: own.path, branch: own.branch };
+  }
+  const folded = String(branch).toLowerCase();
+  const holder = blocks.find((b) => b.branch && b.branch.toLowerCase() === folded);
+  if (holder) return { kind: 'held-elsewhere', path: holder.path, branch: holder.branch };
+  return { kind: 'none' };
 }
 
 /**
@@ -3020,17 +3113,25 @@ function fetchLockComments(gh, issue) {
 
 /**
  * True only for a branch named `<type>/<issue>-<slug>` (#83): `<type>` and
- * `<slug>` each start with an ASCII letter or digit, then `[A-Za-z0-9._-]*`;
- * exactly one `/`, no whitespace, `<issue>` = `Number(issue)` exactly.
- * Anchored, so `feat/830-x` is not #83's and an option-shaped value (`-b…`)
- * never matches. Non-string `name` → false. Pure.
+ * `<slug>` each start with a lower-case ASCII letter or digit, then
+ * `[a-z0-9._-]*`; exactly one `/`, no whitespace, `<issue>` = `Number(issue)`
+ * exactly. Anchored, so `feat/830-x` is not #83's and an option-shaped value
+ * (`-b…`) never matches. Non-string `name` → false. Pure.
+ *
+ * Lower-case only (#103): on a case-insensitive filesystem `FIX/17-x` and
+ * `fix/17-x` (or `fix/17-X`) share one ref path. It must also pass git's ref
+ * rules the charset leaves open: no `..`, no component ending `.lock`, and no
+ * component ending `.` (Windows drops a trailing dot, so `fix./12-x` collides
+ * with `fix/`).
  */
 export function isIssueBranch(name, issue) {
   if (typeof name !== 'string') return false;
   const n = Number(issue);
   if (!Number.isSafeInteger(n) || n < 1) return false;
-  const part = '[A-Za-z0-9][A-Za-z0-9._-]*';
-  return new RegExp(`^${part}/${n}-${part}$`).test(name);
+  const part = '[a-z0-9][a-z0-9._-]*';
+  if (!new RegExp(`^${part}/${n}-${part}$`).test(name)) return false;
+  if (name.includes('..')) return false;
+  return name.split('/').every((c) => !c.endsWith('.lock') && !c.endsWith('.'));
 }
 
 /**
@@ -3794,7 +3895,7 @@ function cmdThread(args, { gh, log }) {
   for (const line of lines) log(line);
 }
 
-function cmdWorktree(args, { git, log }) {
+function cmdWorktree(args, { git, log, files = fs }) {
   const issue = requireIssue(args[0]);
   // The sweep only matches canonical numbers (`matchIssueWorktree`), so never
   // create a tree it could not find again.
@@ -3814,7 +3915,9 @@ function cmdWorktree(args, { git, log }) {
   }
   if (!isIssueBranch(branch, issue)) {
     throw new SdlcError(
-      `worktree: branch "${oneLine(branch)}" does not match ${form} for #${issue}`,
+      `worktree: branch "${oneLine(branch)}" does not match ${form} for #${issue} `
+        + '(lower-case ASCII letters, digits, ".", "_" and "-" only; no "..", '
+        + 'and no part ending in "." or ".lock")',
       { next },
     );
   }
@@ -3828,6 +3931,48 @@ function cmdWorktree(args, { git, log }) {
   }
   const mainRoot = main.root;
   const target = issueWorktreePath(mainRoot, issue);
+  // A repeat call (#103): read what is already registered before any fetch,
+  // so a refused repeat mutates nothing and never fails inside git (exit 70).
+  const exists = (p) => (files?.existsSync ?? fs.existsSync)(p);
+  let porcelain;
+  try {
+    porcelain = git(['worktree', 'list', '--porcelain']);
+  } catch (err) {
+    throw new SdlcError(
+      `worktree: could not read the worktree list (${oneLine(String(err.message).split('\n')[0])})`,
+      { next: 'retry; if it persists, run `git worktree list` by hand and fix what it reports.' },
+    );
+  }
+  const found = findWorktreeFor(porcelain, mainRoot, issue, branch);
+  const b = oneLine(branch);
+  if (found.kind === 'same') {
+    if (!exists(target)) {
+      throw new SdlcError(
+        `worktree: ${target} is registered on ${b} but its directory is missing`,
+        { next: 'run `git worktree prune` to drop the stale registration, then rerun this command.' },
+      );
+    }
+    log(`worktree: ${target} (branch ${b}) already present — nothing to do`);
+    linkWorktreeNodeModules(mainRoot, target, log);
+    return;
+  }
+  if (found.kind === 'other-branch' || found.kind === 'detached') {
+    const on = found.kind === 'detached' ? 'detached HEAD' : oneLine(found.branch);
+    throw new SdlcError(`worktree: ${target} already exists on ${on}, not ${b}`, {
+      next: 'use the existing tree\'s branch, or remove that tree with `git worktree remove` once its work is merged.',
+    });
+  }
+  if (found.kind === 'held-elsewhere') {
+    throw new SdlcError(
+      `worktree: branch "${b}" is already checked out at ${oneLine(found.path)}`,
+      { next: 'treat it as a lost claim race and release the lock (sdlc/README.md, WORK: worktree isolation).' },
+    );
+  }
+  if (exists(target)) {
+    throw new SdlcError(`worktree: ${target} exists but is not a registered worktree`, {
+      next: 'inspect and remove the directory by hand, or run `git worktree prune` if it is a stale registration.',
+    });
+  }
   git(['fetch', 'origin']);
   // Reuse an existing branch if present; otherwise create it off the default branch.
   const existing = git(['branch', '--list', branch]).trim();
@@ -5135,9 +5280,18 @@ function cmdGitMaint(args, deps) {
     log(`${DEFAULT_BRANCH} update: skipped (${String(err.message).split('\n')[0]})`);
   }
 
+  // Branches checked out in any worktree: neither prune pass may delete one or
+  // its case-folded twin (#103). Unreadable → prune nothing.
+  const held = readHeldBranches(git);
+  if (held.error) {
+    log(`pruned: skipped (worktree list unavailable — ${held.error})`);
+    logOpenPrs({ gh, log });
+    return;
+  }
+
   // Ancestry-merged prune.
   const merged = git(['branch', '--merged', DEFAULT_BRANCH]).split(/\r?\n/);
-  const candidates = planBranchPrune(merged, current);
+  const candidates = planBranchPrune(merged, current, held.branches);
   const pruned = [];
   for (const b of candidates) {
     try {
@@ -5151,7 +5305,7 @@ function cmdGitMaint(args, deps) {
   log(pruned.length ? `pruned (ancestry-merged): ${pruned.join(', ')}` : 'pruned (ancestry-merged): none');
 
   // Squash-merged prune (3-condition safety).
-  const gone = parseGoneBranches(git(['branch', '-vv']), current);
+  const gone = parseGoneBranches(git(['branch', '-vv']), current, held.branches);
   const squashPruned = [];
   const leftGone = [];
   for (const b of gone) {
@@ -5217,10 +5371,18 @@ function gitMaintDryRun({ git, gh, log }) {
     }
   }
 
+  const held = readHeldBranches(git);
+  if (held.error) {
+    log(`would prune: skipped (worktree list unavailable — ${held.error})`);
+    logOpenPrs({ gh, log });
+    log(`git-maint: dry run — re-run with --apply to update ${DEFAULT_BRANCH} and delete the listed branches.`);
+    return;
+  }
+
   // Ancestry-merged candidates (same double check as --apply, minus the delete).
   const merged = git(['branch', '--merged', mergeRef]).split(/\r?\n/);
   const wouldPrune = [];
-  for (const b of planBranchPrune(merged, current)) {
+  for (const b of planBranchPrune(merged, current, held.branches)) {
     try {
       git(['merge-base', '--is-ancestor', b, mergeRef]);
       wouldPrune.push(b);
@@ -5233,7 +5395,7 @@ function gitMaintDryRun({ git, gh, log }) {
   // Squash-merged candidates (3-condition safety, read-only).
   const wouldSquash = [];
   const leftGone = [];
-  for (const b of parseGoneBranches(git(['branch', '-vv']), current)) {
+  for (const b of parseGoneBranches(git(['branch', '-vv']), current, held.branches)) {
     try {
       const pr = JSON.parse(gh(['pr', 'view', b, '--json', 'state,headRefOid']));
       const localTip = git(['rev-parse', b]).trim();

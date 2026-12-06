@@ -59,6 +59,8 @@ import {
   planBranchPrune,
   parseGoneBranches,
   parseWorktrees,
+  worktreeBranches,
+  findWorktreeFor,
   matchIssueWorktree,
   resolveMainCheckout,
   worktreeRootFor,
@@ -2663,6 +2665,44 @@ describe('branch-prune helpers', () => {
     ].join('\n');
     assert.deepEqual(parseGoneBranches(out, 'feat/615-x'), ['feat/600-done']);
   });
+
+  it('planBranchPrune drops a case-folded twin of a worktree-held branch (#103)', () => {
+    assert.deepEqual(
+      planBranchPrune(['  FIX/17-x', '  feat/600-done'], DEFAULT_BRANCH, ['fix/17-x']),
+      ['feat/600-done'],
+    );
+  });
+
+  it('planBranchPrune drops a case-folded twin of a `+`/`*`-marked, current, default or prod branch (#103)', () => {
+    const merged = [
+      '+ fix/17-x', '  FIX/17-x', '* feat/9-w', '  FEAT/9-W', `  ${DEFAULT_BRANCH.toUpperCase()}`,
+      `  ${PROD_BRANCH.toUpperCase()}`, '  feat/600-done',
+    ];
+    assert.deepEqual(planBranchPrune(merged, 'feat/9-w'), ['feat/600-done']);
+  });
+
+  it('parseGoneBranches drops a case-folded twin of a held or marked branch (#103)', () => {
+    const out = [
+      '* feat/615-x            abc1234 [origin/feat/615-x] wip',
+      '+ fix/18-y              ccc3333 [origin/fix/18-y] wt',
+      '  FIX/18-y              ccc3333 [origin/FIX/18-y: gone] twin',
+      '  FIX/17-x              ddd4444 [origin/FIX/17-x: gone] twin',
+      '  feat/600-done         def5678 [origin/feat/600-done: gone] done',
+    ].join('\n');
+    assert.deepEqual(parseGoneBranches(out, 'feat/615-x', ['fix/17-x']), ['feat/600-done']);
+  });
+
+  it('worktreeBranches lists the branch of every worktree block, main included, detached skipped (#103)', () => {
+    const porcelain = [
+      'worktree /x/example-repo', 'HEAD aaa', `branch refs/heads/${DEFAULT_BRANCH}`, '',
+      'worktree /x/example-repo-wt/17', 'HEAD bbb', 'branch refs/heads/fix/17-x', '',
+      'worktree /x/example-repo-wt/18', 'HEAD ccc', 'detached', '',
+      'worktree /x/elsewhere', 'HEAD ddd', 'branch refs/heads/feat/9-w', 'prunable gitdir file points to non-existent location', '',
+    ].join('\n');
+    assert.deepEqual(worktreeBranches(porcelain), [DEFAULT_BRANCH, 'fix/17-x', 'feat/9-w']);
+    assert.deepEqual(worktreeBranches(''), []);
+    assert.deepEqual(worktreeBranches(undefined), []);
+  });
 });
 
 describe('worktree-sweep helpers', () => {
@@ -3533,6 +3573,132 @@ describe('runSdlc worktree', () => {
     }
   });
 
+  it('refuses a name git ref rules reject before any git call (#103)', () => {
+    for (const branch of ['fix/13-a..b', 'fix/13-a.lock', 'fix./13-x']) {
+      const git = fakeExec({ [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE });
+      assert.throws(
+        () => runSdlc(['worktree', '13', branch], { git, log: () => {}, root: '/x/example-repo' }),
+        (err) => err instanceof SdlcError && typeof err.next === 'string' && err.next.length > 0,
+        branch,
+      );
+      assert.equal(git.calls.length, 0, branch);
+    }
+  });
+
+  it('a mixed-case refusal states the lower-case rule (#103)', () => {
+    const git = fakeExec({});
+    assert.throws(
+      () => runSdlc(['worktree', '12', 'fix/12-Windows-fix'], { git, log: () => {}, root: '/x/example-repo' }),
+      (err) => err instanceof SdlcError && /lower-case/.test(`${err.message}\n${err.next}`),
+    );
+    assert.equal(git.calls.length, 0);
+  });
+
+  describe('repeat call on an existing tree (#103)', () => {
+    const block = (p, ...lines) => [`worktree ${p}`, 'HEAD aaa', ...lines, ''].join('\n');
+    const mainBlock = block(path.resolve('/x/example-repo'), `branch refs/heads/${DEFAULT_BRANCH}`);
+    const gitWith = (porcelain) => fakeExec({
+      [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE, 'worktree list --porcelain': porcelain,
+    });
+    const untouched = (git) =>
+      assert.equal(git.calls.some((c) => c[0] === 'fetch' || (c[0] === 'worktree' && c[1] === 'add')), false);
+    const run = (git, existing = []) => {
+      const logs = [];
+      runSdlc(['worktree', '7', 'feat/7-x'], {
+        git, log: (m) => logs.push(m), root: '/x/example-repo',
+        files: { existsSync: (p) => existing.includes(p) },
+      });
+      return logs;
+    };
+
+    it('is a no-op when the tree is registered on the requested branch and present', () => {
+      const git = gitWith(`${mainBlock}\n${block(expected, 'branch refs/heads/feat/7-x')}`);
+      const logs = run(git, [expected]);
+      untouched(git);
+      assert.ok(logs.includes(`worktree: ${expected} (branch feat/7-x) already present — nothing to do`), logs.join('\n'));
+    });
+
+    it('refuses, naming git worktree prune, when the registered tree\'s directory is missing', () => {
+      const git = gitWith(`${mainBlock}\n${block(expected, 'branch refs/heads/feat/7-x', 'prunable gitdir file points to non-existent location')}`);
+      assert.throws(
+        () => run(git, []),
+        (err) => err instanceof SdlcError && /git worktree prune/.test(err.next ?? ''),
+      );
+      untouched(git);
+    });
+
+    it('refuses when the tree is on another branch or detached', () => {
+      for (const extra of ['branch refs/heads/fix/7-other', 'detached']) {
+        const git = gitWith(`${mainBlock}\n${block(expected, extra)}`);
+        assert.throws(
+          () => run(git, [expected]),
+          (err) => err instanceof SdlcError && /already exists on/.test(err.message) && Boolean(err.next),
+          extra,
+        );
+        untouched(git);
+      }
+    });
+
+    it('refuses when the branch is checked out in another worktree, case-folded', () => {
+      const elsewhere = path.resolve('/x/other-place');
+      for (const held of ['feat/7-x', 'FEAT/7-X']) {
+        const git = gitWith(`${mainBlock}\n${block(elsewhere, `branch refs/heads/${held}`)}`);
+        assert.throws(
+          () => run(git, []),
+          (err) => err instanceof SdlcError && err.message.includes(elsewhere) && /lost claim race/.test(err.next ?? ''),
+          held,
+        );
+        untouched(git);
+      }
+    });
+
+    it('refuses when the path exists but is not a registered worktree', () => {
+      const git = gitWith(mainBlock);
+      assert.throws(
+        () => run(git, [expected]),
+        (err) => err instanceof SdlcError && /not a registered worktree/.test(err.message) && Boolean(err.next),
+      );
+      untouched(git);
+    });
+
+    it('refuses when the worktree list cannot be read', () => {
+      const calls = [];
+      const git = (args) => {
+        calls.push(args);
+        const key = args.join(' ');
+        if (key === 'worktree list --porcelain') throw new Error('fatal: nope');
+        return { [COMMON_DIR]: EXAMPLE_COMMON_DIR, [MAIN_PROBE]: EXAMPLE_MAIN_PROBE }[key] ?? '';
+      };
+      git.calls = calls;
+      assert.throws(() => run(git, []), (err) => err instanceof SdlcError && Boolean(err.next));
+      untouched(git);
+    });
+  });
+
+  it('findWorktreeFor classifies the target tree and a branch held elsewhere (#103)', () => {
+    const mainRoot = path.resolve('/x/example-repo');
+    const t7 = path.join(path.resolve('/x/example-repo-wt'), '7');
+    const por = (...blocks) => blocks.map((b) => [...b, ''].join('\n')).join('\n');
+    const main = [`worktree ${mainRoot}`, 'HEAD a', `branch refs/heads/${DEFAULT_BRANCH}`];
+    assert.deepEqual(findWorktreeFor(por(main), mainRoot, 7, 'feat/7-x'), { kind: 'none' });
+    assert.deepEqual(
+      findWorktreeFor(por(main, [`worktree ${t7}`, 'HEAD b', 'branch refs/heads/feat/7-x']), mainRoot, 7, 'feat/7-x'),
+      { kind: 'same', path: t7 },
+    );
+    assert.deepEqual(
+      findWorktreeFor(por(main, [`worktree ${t7}`, 'HEAD b', 'branch refs/heads/feat/7-y']), mainRoot, 7, 'feat/7-x'),
+      { kind: 'other-branch', path: t7, branch: 'feat/7-y' },
+    );
+    assert.deepEqual(
+      findWorktreeFor(por(main, [`worktree ${t7}`, 'HEAD b', 'detached']), mainRoot, 7, 'feat/7-x'),
+      { kind: 'detached', path: t7 },
+    );
+    assert.deepEqual(
+      findWorktreeFor(por(main, ['worktree /x/y', 'HEAD b', 'branch refs/heads/Feat/7-X']), mainRoot, 7, 'feat/7-x'),
+      { kind: 'held-elsewhere', path: '/x/y', branch: 'Feat/7-X' },
+    );
+  });
+
   it('masks control characters in a refused branch name (#83)', () => {
     const git = fakeExec({});
     assert.throws(
@@ -3569,6 +3735,30 @@ describe('isIssueBranch (#83)', () => {
       'feat/83-a b', 'feat/83--x', '/83-x', 'a/b/83-x', 'feat/083-x', 'feat/83-x\n', '', undefined, null, 83,
     ]) {
       assert.equal(isIssueBranch(name, 83), false, JSON.stringify(name));
+    }
+  });
+});
+
+describe('isIssueBranch lower-case and git ref rules (#103)', () => {
+  it('rejects any upper-case letter, in the type or the slug', () => {
+    assert.equal(isIssueBranch('fix/12-x', 12), true);
+    for (const name of ['FIX/12-x', 'Fix/12-x', 'fix/12-X', 'fix/12-Windows-fix']) {
+      assert.equal(isIssueBranch(name, 12), false, name);
+    }
+  });
+
+  it('rejects names git ref rules reject: `..`, a `.lock` component, a component ending `.`', () => {
+    for (const name of [
+      'fix/12-a..b', 'fix/12-a.lock', 'fix.lock/12-x', 'fix/12-a.', 'fix./12-x', 'fix/12-a@{b',
+      'fix/12-a~1', 'fix/12-a^', 'fix/12-a:b',
+    ]) {
+      assert.equal(isIssueBranch(name, 12), false, name);
+    }
+  });
+
+  it('still accepts dots that git allows', () => {
+    for (const name of ['fix/12-x', 'fix/12-a.b', 'fix/12-a.lockfile', 'chore.x/12-a_b-c']) {
+      assert.equal(isIssueBranch(name, 12), true, name);
     }
   });
 });
@@ -4915,6 +5105,86 @@ describe('git-maint dry run vs --apply (#44)', () => {
     assert.ok(joined.includes(`branch --merged ${D}`));
     assert.ok(!joined.includes(`branch --merged origin/${D}`));
     assert.deepEqual(git.calls.filter(isMutation), []);
+  });
+
+  /** maintGit plus a case-twin `FIX/17-x` listed merged and gone, and a worktree-list answer. */
+  const twinGit = ({ worktreeList }) => {
+    const base = maintGit();
+    const calls = [];
+    const fn = (args) => {
+      const key = args.join(' ');
+      if (key === 'worktree list --porcelain') {
+        calls.push(args);
+        if (worktreeList instanceof Error) throw worktreeList;
+        return worktreeList;
+      }
+      if (key === `branch --merged ${D}` || key === `branch --merged origin/${D}`) {
+        calls.push(args);
+        return `  old/1-merged\n  FIX/17-x\n* feat/9-work\n  ${D}\n`;
+      }
+      if (key === 'branch -vv') {
+        calls.push(args);
+        return '  sq/3-squashed 1234abc [origin/sq/3-squashed: gone] msg\n' +
+          '  FIX/18-y 9999aaa [origin/FIX/18-y: gone] msg\n';
+      }
+      if (key === 'rev-parse FIX/18-y') {
+        calls.push(args);
+        return '9999aaa\n';
+      }
+      const out = base(args);
+      calls.push(args);
+      return out;
+    };
+    fn.calls = calls;
+    return fn;
+  };
+  const twinGh = () => fakeExec({
+    'pr view sq/3-squashed --json state,headRefOid': JSON.stringify({ state: 'MERGED', headRefOid: 'c0ffee' }),
+    'pr view FIX/18-y --json state,headRefOid': JSON.stringify({ state: 'MERGED', headRefOid: '9999aaa' }),
+    'pr list --state open --json number,title,headRefName,mergeable,reviewDecision,isDraft': '[]',
+  });
+  const held = [
+    'worktree /x/example-repo', 'HEAD aaa', 'branch refs/heads/feat/9-work', '',
+    'worktree /x/example-repo-wt/17', 'HEAD bbb', 'branch refs/heads/fix/17-x', '',
+    'worktree /x/example-repo-wt/18', 'HEAD ccc', 'branch refs/heads/fix/18-y', '',
+  ].join('\n');
+
+  it('--apply never deletes a case-folded twin of a worktree-held branch (#103)', () => {
+    const git = twinGit({ worktreeList: held });
+    const logs = [];
+    runSdlc(['git-maint', '--apply'], { gh: twinGh(), git, log: (m) => logs.push(m) });
+    const deletes = git.calls.map((c) => c.join(' ')).filter((c) => c.startsWith('branch -D'));
+    assert.deepEqual(deletes, ['branch -D old/1-merged', 'branch -D sq/3-squashed']);
+  });
+
+  it('dry run lists no case-folded twin of a worktree-held branch (#103)', () => {
+    const git = twinGit({ worktreeList: held });
+    const logs = [];
+    runSdlc(['git-maint'], { gh: twinGh(), git, log: (m) => logs.push(m) });
+    const out = logs.join('\n');
+    assert.ok(out.includes('would prune (ancestry-merged): old/1-merged\n'), out);
+    assert.ok(!/FIX\/1[78]/.test(out), out);
+  });
+
+  it('--apply skips both prune passes when the worktree list cannot be read (#103)', () => {
+    const git = twinGit({ worktreeList: new Error('fatal: boom\nmore') });
+    const logs = [];
+    runSdlc(['git-maint', '--apply'], { gh: twinGh(), git, log: (m) => logs.push(m) });
+    assert.deepEqual(git.calls.filter((c) => c[0] === 'branch' && c[1] === '-D'), []);
+    assert.ok(logs.includes('pruned: skipped (worktree list unavailable — fatal: boom)'), logs.join('\n'));
+    assert.ok(logs.includes('open PRs: none'), logs.join('\n'));
+  });
+
+  it('dry run reports the skip when the worktree list cannot be read (#103)', () => {
+    const git = twinGit({ worktreeList: new Error('fatal: boom') });
+    const logs = [];
+    runSdlc(['git-maint'], { gh: twinGh(), git, log: (m) => logs.push(m) });
+    assert.ok(logs.includes('would prune: skipped (worktree list unavailable — fatal: boom)'), logs.join('\n'));
+    assert.ok(!logs.some((l) => l.startsWith('would prune (')), logs.join('\n'));
+    assert.equal(
+      logs[logs.length - 1],
+      `git-maint: dry run — re-run with --apply to update ${D} and delete the listed branches.`,
+    );
   });
 });
 

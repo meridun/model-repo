@@ -101,6 +101,14 @@ convention are in
   (advancing out of `stage:queued`, merging a PR, filing an issue), plus an *Unattended runs* rule
   (never ask, never wait) and a *Refused commands* rule (record a harness refusal on a new digest
   `refused:` line, never route around it). `attended.md` and `focus.md` point at the list.
+- Issue branch names are lower-case and git-valid (#103). `isIssueBranch` now accepts only
+  lower-case ASCII (`[a-z0-9._-]`) and rejects names git's ref rules reject (`..`, a part ending
+  `.lock` or `.`), so `sdlc worktree` refuses them before any git call instead of exiting 70. On
+  a case-insensitive filesystem `FIX/17-x` and `fix/17-x` share one ref path; `sdlc git-maint`
+  no longer deletes a branch whose case-folded name matches one checked out in any worktree, and
+  prunes nothing when the worktree list cannot be read. A repeat `sdlc worktree` on a tree
+  already on the requested branch is a no-op; every other existing tree, path or holding
+  worktree is a tagged refusal with a `next:` line.
 
 ### Porting notes
 
@@ -116,6 +124,7 @@ convention are in
   Trust park (#88): none.
   Held discoveries (#94): none.
   Dispatcher conduct (#97): none.
+  Issue branch names (#103): none.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -151,6 +160,7 @@ convention are in
   runs* and *Refused commands* rules, and a digest `refused:` line; `attended.md` and `focus.md`
   point at the list instead of restating it; the template profile's VP4 bullet gains an
   expected-main-checkout-state slot (prose, no new key). Workers are unchanged.
+  Issue branch names (#103): none; the lane prompts are unchanged.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -231,6 +241,22 @@ convention are in
   parse); logs read `would file at stage:intake on sdlc:hold` and `filed #<n> on sdlc:hold`. New
   exports `HOLD_LABEL` and `DISCOVERY_HELD_NOTE`.
   Dispatcher conduct (#97): none; the CLI is unchanged.
+  Issue branch names (#103): `isIssueBranch` requires lower-case ASCII in both parts and rejects
+  `..`, a part ending `.lock` and a part ending `.`, so `worktree`, `emit`'s branch-head reads
+  and `post-check` stop counting a mixed-case branch as the issue's. The `worktree` refusal for a
+  non-conforming branch now states that rule. `sdlc worktree` reads `git worktree list
+  --porcelain` before `fetch`: on a tree already registered on the requested branch and present
+  it logs `worktree: <path> (branch <b>) already present — nothing to do` and exits 0; a
+  registered tree whose directory is missing, a tree on another branch or detached, the branch
+  checked out in another worktree (compared case-folded), an unregistered existing path, or an
+  unreadable list is a refusal with `next:`. `git-maint` (dry run and `--apply`) reads the same
+  list after the default-branch update; both prune passes drop any candidate whose case-folded
+  name matches a branch checked out in any worktree, the current, default or prod branch, or a
+  `*`/`+`-marked entry, and an unreadable list logs `pruned: skipped (worktree list unavailable —
+  …)` (dry run `would prune: skipped (…)`) and deletes nothing. `planBranchPrune` and
+  `parseGoneBranches` take an optional third argument `heldBranches`; new exports
+  `worktreeBranches` and `findWorktreeFor`. A fork test fake for `worktree` or `git-maint` that
+  throws on unknown calls must answer `worktree list --porcelain`.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -280,6 +306,11 @@ convention are in
   already in the taxonomy; without it the create fails and nothing is filed), but a fork that
   relied on discoveries flowing into intake unattended must now remove the hold by hand.
   Dispatcher conduct (#97): none.
+  Issue branch names (#103): yes, for a fork with mixed-case issue branches (or one whose name
+  holds `..` or a part ending `.lock` or `.`). Such a branch stops counting as the issue's
+  branch for `sdlc worktree`, `emit`'s branch-head reads and `post-check`; rename it once with
+  `git branch -m <old> <new>` (and push the new name, deleting the old remote branch) before
+  syncing. All-lower-case branches are unaffected.
 
 ## v0.1.0
 
