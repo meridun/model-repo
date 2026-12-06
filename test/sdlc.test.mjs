@@ -108,6 +108,8 @@ import {
   quoteBlock,
   DISCOVERY_CAP,
   DISCOVERY_STAGES,
+  HOLD_LABEL,
+  DISCOVERY_HELD_NOTE,
   parseDiscoveries,
   discoveryKey,
   parseDiscoveryRecords,
@@ -5911,6 +5913,26 @@ describe('discover (#19)', () => {
       // A record after a claim leaves the claim live.
       const verdict = planClaimVerify([rec(`sdlc:claim ${RUN} build`), rec(text)], RUN);
       assert.equal(verdict.won, true);
+      // A record that lists a filed issue says it was filed held (#94).
+      assert.ok(text.endsWith(`\n\n${DISCOVERY_HELD_NOTE}`));
+    });
+
+    it('the held note appears only when a filed issue is listed, and old records still parse (#94)', () => {
+      const noteOnly = discoveryRecordBody(RUN, [
+        { key: 'bbbbbbbbbbbb', action: 'note', target: 7 },
+        { key: 'cccccccccccc', action: 'overflow', target: null },
+      ]);
+      assert.ok(!noteOnly.includes(DISCOVERY_HELD_NOTE));
+      assert.equal(noteOnly, `sdlc:discovery ${RUN}\n\n- bbbbbbbbbbbb noted #7\n- cccccccccccc overflow`);
+      assert.match(DISCOVERY_HELD_NOTE, /^Filed /);
+      assert.ok(DISCOVERY_HELD_NOTE.includes(HOLD_LABEL));
+      const held = discoveryRecordBody(RUN, [{ key: 'aaaaaaaaaaaa', action: 'file', target: 101 }]);
+      const old = `sdlc:discovery ${RUN}\n\n- aaaaaaaaaaaa filed #101`;
+      assert.ok(held.startsWith(old));
+      const a = parseDiscoveryRecords([rec(held)]);
+      const b = parseDiscoveryRecords([rec(old)]);
+      assert.deepEqual([...a.byKey], [...b.byKey]);
+      assert.deepEqual([...a.countByRun], [...b.countByRun]);
     });
   });
 
@@ -5958,11 +5980,11 @@ describe('discover (#19)', () => {
       const gh = makeGh();
       const out = run([String(ORIGIN), RUN, entriesFile([entry('Stale cache', 'b')])], gh);
       assert.deepEqual(writes(gh.calls), []);
-      assert.match(out, /would file/);
+      assert.match(out, /would file at stage:intake on sdlc:hold/);
       assert.match(out, /#7/);
     });
 
-    it('--apply files at stage:intake only, notes duplicates, records on the origin, and never edits labels', () => {
+    it('--apply files at stage:intake and sdlc:hold, notes duplicates, records on the origin, and never edits labels', () => {
       const gh = makeGh();
       const file = entriesFile([
         entry('One'), entry('Two'), entry('Dup', 'b', { duplicate_of: 7 }), entry('Four'), entry('Five'),
@@ -5973,18 +5995,25 @@ describe('discover (#19)', () => {
       assert.equal(creates.length, 2);
       for (const c of creates) {
         const labelFlags = c.filter((a) => a === '--label' || a.startsWith('--label='));
-        assert.deepEqual(labelFlags, ['--label']);
-        assert.equal(c[c.indexOf('--label') + 1], 'stage:intake');
-        assert.ok(!c.some((a) => /vouched|hold|stage:(?!intake)/.test(a) && a !== c[c.indexOf('--body') + 1]));
+        assert.deepEqual(labelFlags, ['--label', '--label']);
+        const labelValues = c.flatMap((a, i) => (a === '--label' ? [c[i + 1]] : []));
+        assert.deepEqual(labelValues, ['stage:intake', HOLD_LABEL]);
+        assert.ok(!c.some((a) => /vouched|stage:(?!intake)/.test(a) && a !== c[c.indexOf('--body') + 1]));
       }
       assert.deepEqual(creates[0].slice(0, 4), ['issue', 'create', '--title', 'One']);
       const notes = w.filter((c) => c[1] === 'comment' && c[2] === '7');
       assert.equal(notes.length, 1);
+      // The note on a duplicate is unchanged: one comment, the note body, no label (#94).
+      assert.equal(notes[0].length, 5);
+      assert.equal(notes[0][3], '--body');
+      assert.equal(notes[0][4], discoveryNoteBody({ origin: ORIGIN, key: discoveryKey(ORIGIN, 'Dup'), title: 'Dup', body: 'b' }));
+      assert.ok(!notes[0].some((a) => a.startsWith('--label')));
       const records = w.filter((c) => c[1] === 'comment' && c[2] === String(ORIGIN));
       assert.equal(records.length, 3, 'one record per write');
       assert.ok(records[2][4].includes('overflow'), 'last record lists overflow');
       assert.ok(!w.some((c) => c[1] === 'edit' || c[1] === 'close'));
-      assert.match(out, /filed #101/);
+      assert.ok(records[0][4].endsWith(DISCOVERY_HELD_NOTE), 'a record listing a filed issue says it was filed held');
+      assert.match(out, /filed #101 on sdlc:hold/);
       assert.match(out, /noted on #7/);
       assert.match(out, /over cap, not filed/);
     });
@@ -6027,6 +6056,16 @@ describe('discover (#19)', () => {
 
     it('stages outside build, verify and audit are refused', () => {
       assert.deepEqual([...DISCOVERY_STAGES], ['build', 'verify', 'audit']);
+    });
+
+    it('a filed discovery is ineligible under hold until the hold is removed (#94)', () => {
+      const filed = { number: 101, createdAt: '2026-07-09T12:00:00Z', labels: ['stage:intake', HOLD_LABEL], authorAssociation: 'OWNER' };
+      const held = computeLanes([filed]).lanes.intake;
+      assert.deepEqual(held.eligible, []);
+      assert.equal(held.ineligible.hold, 1);
+      assert.equal(laneIneligibilityBreakdown(held), '(hold 1)');
+      const released = computeLanes([{ ...filed, labels: ['stage:intake'] }]).lanes.intake;
+      assert.deepEqual(released.eligible, [101]);
     });
 
     it('is listed in --help', () => {

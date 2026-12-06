@@ -429,6 +429,15 @@ The same README change adds a prompt-behavior rule every fork inherits: a securi
 finding is never a discovery and never goes into the emit body; the worker PARKs with a comment
 that names no detail and gives the detail only in its reply to the dispatcher.
 
+**Discoveries arrive held (#94).** The `gh-issue` `sdlc discover --apply` now files each new issue
+with `sdlc:hold` beside `stage:intake`, in the same `gh issue create`, so no lane claims it until
+a human reads it and removes the hold. The `sdlc:hold` label must exist (`labels.md`); without it
+the create fails and nothing is filed. The origin's record comment ends with a line saying the
+issues were filed held, and the dispatcher's digest gains a `discoveries:` line built from the
+workers' result blocks. A fork that relied on discoveries flowing into intake unattended must now
+remove the hold by hand. A note on a judged duplicate is unchanged. The `ado-feature` and
+`ado-pbi` bindings have no `discover` op and are unaffected.
+
 **Progress-stall check (#26).** The dispatcher's step 4 gained a progress check: after the
 lock-age self-heal, it reads the optional `progress <issue>` op for each non-IDLE result and parks
 an item that loops while every pass looks healthy (a no-progress CONTINUE streak, a repeated
