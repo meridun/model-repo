@@ -46,7 +46,10 @@
  *   sdlc stage-repair <issue>         Step 0b: add stage:intake to a zero-stage issue,
  *                                     verify-before-write; refuses an untrusted unvouched
  *                                     issue or one on sdlc:hold or sdlc:shipped
- *   sdlc heal     [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
+ *   sdlc trust-park [--apply]         park open zero-stage, unlocked, unshipped issues by untrusted,
+ *                                     unvouched authors: add sdlc:needs-human + one fixed comment naming `sdlc vouch`;
+ *                                     verify-before-write; unavailable associations park nothing (#88)
+ *   sdlc heal    [<lane>] [<issue>]  post-worker self-heal: did the worker clear its lock? (lane-only = auto-discover)
  *                                     (each STALLED line ends `owner <run-id>` or `owner unknown`)
  *   sdlc post-check --capture <run-id>  snapshot the main checkout's status before a worker spawns
  *   sdlc post-check --idle <run-id>     an IDLE result: compare the main checkout, delete the capture
@@ -66,11 +69,18 @@
  *   sdlc sweep    [--state <file>]    read-only close-sweep work-list for intake step 0:
  *                                     closed issues → open issues they were blocking (native edges); `sweep: clear`
  *                                     if none; writes nothing — `sweep --ack` (run after processing) marks closes swept
- *   sdlc cycle-prep [--apply] [--issue <N>]  the whole pre-dispatch sequence (mint→maint-lock→lanes→gate --reap→deps-migrate→deps→
+ *   sdlc cycle-prep [--apply] [--issue <N>]  the whole pre-dispatch sequence (mint→maint-lock→lanes→gate --reap→trust-park→deps-migrate→deps→
  *                                     sweep→git-maint→node-modules→worktree-sweep→conflict-scan→maint-release) in one
  *                                     delimited, machine-readable report; --issue focuses the cycle: only the
  *                                     lanes section's eligibility is filtered to <N>, every other section stays global
- *   sdlc digest   [--state <file>]    queue depths, parked/hold lists, arrivals-diff vs last cycle
+ *   sdlc digest   [--state <file>]    queue depths, parked/hold lists, awaiting approval (untrusted,
+ *                                     unvouched), arrivals-diff vs last cycle
+ *
+ * Commands (human-only):
+ *   sdlc vouch    <issue>             approve an issue by an untrusted author: add sdlc:vouched and,
+ *                                     for the zero-stage trust park, drop sdlc:needs-human in the same
+ *                                     edit; refused unless stdin is a terminal, a guard against accidental
+ *                                     automated use beside the rule that automation never vouches (#88)
  *
  * The stage graph (forward pipeline edges + the documented bounces):
  *   intake → design → queued → build → verify → audit → ship
@@ -96,6 +106,7 @@ import { execFileSync } from 'child_process';
 import { createHash, randomBytes } from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import tty from 'tty';
 import { fileURLToPath } from 'url';
 
 // --- Adapt to your repo -------------------------------------------------------
@@ -402,6 +413,150 @@ export function formatAuthorTrust(login, association) {
   const who = safeToken(login, '(unknown)');
   const assoc = safeToken(association, 'UNKNOWN');
   return `${who} (${assoc}, ${isTrustedAssociation(association) ? 'trusted' : 'untrusted'})`;
+}
+
+// --- Trust park and vouch (#88) ----------------------------------------------------
+
+/**
+ * True only for a POSITIVELY untrusted association: a non-empty string outside
+ * `TRUSTED_ASSOCIATIONS`. A missing, null or empty value is unknown, not
+ * untrusted — it never drives a write (the read gate still treats it as
+ * untrusted via `isIssueTrusted`). Pure.
+ */
+export function isUntrustedAssociation(association) {
+  return typeof association === 'string' && association !== ''
+    && !TRUSTED_ASSOCIATIONS.includes(association);
+}
+
+/** The fixed opening of the trust-park comment; the dedup key. */
+export const TRUST_PARK_COMMENT_PREFIX =
+  'sdlc-dispatch: this issue was not filed by a trusted author of this repository, so the '
+  + 'pipeline will not work it until an authorized user approves it';
+
+/**
+ * The trust-park comment: one fixed line that quotes nothing from the issue.
+ * `<issue>` is the only substitution (`trustParkComment`). It is not a
+ * human-review boundary (`DISPATCH_PARK`) and settles nothing.
+ */
+export const TRUST_PARK_COMMENT =
+  `${TRUST_PARK_COMMENT_PREFIX} (gh-issue: \`sdlc vouch <issue>\`, run by a human).`;
+
+/** `TRUST_PARK_COMMENT` for one issue; refuses anything but a canonical number. Pure. */
+export function trustParkComment(issue) {
+  const n = typeof issue === 'number' ? String(issue) : issue;
+  if (typeof n !== 'string' || !/^[1-9]\d*$/.test(n)) {
+    throw new SdlcError(`trust-park: expected a canonical issue number, got "${oneLine(issue)}"`);
+  }
+  return TRUST_PARK_COMMENT.replace('<issue>', n);
+}
+
+/**
+ * True when a TRUSTED comment already starts with the trust-park prefix, so a
+ * re-park adds the label only. A copy by an untrusted author never counts. Pure.
+ */
+export function hasTrustParkComment(comments) {
+  return (Array.isArray(comments) ? comments : []).some(
+    (c) => isTrustedComment(c) && String(c?.body ?? '').startsWith(TRUST_PARK_COMMENT_PREFIX),
+  );
+}
+
+const labelNamesOf = (labels) =>
+  (Array.isArray(labels) ? labels : [])
+    .map((l) => (typeof l === 'string' ? l : l?.name))
+    .filter((n) => typeof n === 'string');
+
+/**
+ * The trust-park work-list from one open-issue snapshot (`[{ number, labels,
+ * authorAssociation, pullRequest?|isPullRequest? }]`). A candidate is an issue
+ * (never a pull request) whose author is positively untrusted
+ * (`isUntrustedAssociation`), that has no `stage:*` label and none of
+ * `sdlc:wip`, `sdlc:shipped`, `sdlc:vouched`, `sdlc:hold`, `sdlc:needs-human` —
+ * so the trust park is exactly the state `vouch` removes. A staged, locked or
+ * shipped untrusted issue stays ineligible through the lane gate instead. With
+ * `available: false` (the association query failed) nothing is planned.
+ * `skipped` counts every other issue once, in the order pullRequest › trusted ›
+ * unknown › vouched › hold › needs-human › wip › shipped › staged. Pure.
+ */
+export function planTrustPark(issues, { available = true } = {}) {
+  const skipped = {
+    pullRequest: 0, unknown: 0, trusted: 0, vouched: 0, hold: 0, 'needs-human': 0,
+    wip: 0, shipped: 0, staged: 0,
+  };
+  if (!available) return { available: false, candidates: [], skipped };
+  const candidates = [];
+  for (const i of issues ?? []) {
+    const labels = labelNamesOf(i?.labels);
+    const a = i?.authorAssociation;
+    if (i?.pullRequest === true || i?.isPullRequest === true) skipped.pullRequest += 1;
+    else if (isTrustedAssociation(a)) skipped.trusted += 1;
+    else if (!isUntrustedAssociation(a)) skipped.unknown += 1;
+    else if (labels.includes(VOUCHED_LABEL)) skipped.vouched += 1;
+    else if (labels.includes('sdlc:hold')) skipped.hold += 1;
+    else if (labels.includes('sdlc:needs-human')) skipped['needs-human'] += 1;
+    else if (labels.includes(WIP_LABEL)) skipped.wip += 1;
+    else if (labels.includes(SHIPPED_LABEL)) skipped.shipped += 1;
+    else if (stagesOf(labels).length > 0) skipped.staged += 1;
+    else candidates.push(Number(i.number));
+  }
+  candidates.sort((x, y) => x - y);
+  return { available: true, candidates, skipped };
+}
+
+/**
+ * Verify-before-write for one trust park, from the issue as re-read
+ * immediately before the write: `{ write, comment, reason }`. Writes nothing
+ * for a pull request, a closed issue, an author now trusted or of unknown
+ * association, or an issue now `sdlc:vouched`, `sdlc:hold`,
+ * `sdlc:needs-human`, `sdlc:wip` or `sdlc:shipped`, or now carrying a `stage:*`
+ * label.
+ * `comment` is false when a trusted copy of the comment is already on the
+ * issue (`alreadyCommented`). Pure.
+ */
+export function planTrustParkWrite({ state, isPullRequest, labels, authorAssociation, alreadyCommented } = {}) {
+  const skip = (reason) => ({ write: false, comment: false, reason });
+  const names = labelNamesOf(labels);
+  if (isPullRequest === true) return skip('is a pull request');
+  if (String(state ?? '').toUpperCase() !== 'OPEN') return skip('issue is not open');
+  if (isTrustedAssociation(authorAssociation)) return skip('author is trusted');
+  if (!isUntrustedAssociation(authorAssociation)) return skip('author association unknown');
+  if (names.includes(VOUCHED_LABEL)) return skip(`now ${VOUCHED_LABEL}`);
+  if (names.includes('sdlc:hold')) return skip('now on sdlc:hold');
+  if (names.includes('sdlc:needs-human')) return skip('already sdlc:needs-human');
+  if (names.includes(WIP_LABEL)) return skip(`now ${WIP_LABEL}`);
+  if (names.includes(SHIPPED_LABEL)) return skip(`now ${SHIPPED_LABEL}`);
+  if (stagesOf(names).length > 0) return skip('now has a stage label');
+  return { write: true, comment: alreadyCommented !== true, reason: null };
+}
+
+/**
+ * What `sdlc vouch` does to an issue as read live: `{ action, reason,
+ * removePark, parkLeft }`, `action` one of `refuse` (a pull request or a
+ * closed issue; `reason` says which), `noop` (`reason` `trusted`: the author
+ * is trusted; or `vouched`: already vouched with nothing to remove) or `edit`
+ * (add `sdlc:vouched`). `removePark` is true for the trust park: `sdlc:needs-human`
+ * on an issue with zero stage labels that is not `sdlc:shipped` (that is the
+ * ship-check park). `parkLeft` is true when `sdlc:needs-human` stays because
+ * it may be for another reason. An unknown association counts as untrusted:
+ * vouching is a human's explicit decision. Pure.
+ */
+export function planVouch({ state, isPullRequest, labels, authorAssociation } = {}) {
+  const names = labelNamesOf(labels);
+  if (isPullRequest === true) {
+    return { action: 'refuse', reason: 'pull request', removePark: false, parkLeft: false };
+  }
+  if (String(state ?? '').toUpperCase() !== 'OPEN') {
+    return { action: 'refuse', reason: 'not open', removePark: false, parkLeft: false };
+  }
+  if (isTrustedAssociation(authorAssociation)) {
+    return { action: 'noop', reason: 'trusted', removePark: false, parkLeft: false };
+  }
+  const parked = names.includes('sdlc:needs-human');
+  const removePark = parked && stagesOf(names).length === 0 && !names.includes(SHIPPED_LABEL);
+  const parkLeft = parked && !removePark;
+  if (names.includes(VOUCHED_LABEL) && !removePark) {
+    return { action: 'noop', reason: 'vouched', removePark: false, parkLeft };
+  }
+  return { action: 'edit', reason: null, removePark, parkLeft };
 }
 
 /** The wip-lock reap threshold: two full hourly cycles. */
@@ -1129,7 +1284,9 @@ export function openBlockers(blockedBy) {
  * untrusted zero-stage issue is not an integrity fault. `sdlc:shipped` beside a
  * stage label changes nothing: the stage label wins. A zero-stage issue
  * carrying `sdlc:shipped` and `sdlc:needs-human` but not `sdlc:wip` is the
- * post-pass ship-check park (#89) and is not an integrity fault either.
+ * post-pass ship-check park (#89) and is not an integrity fault either; nor is
+ * a zero-stage `sdlc:needs-human` issue that is untrusted, unvouched and not
+ * `sdlc:wip` — the trust park (#88).
  *
  * The blocked gate is re-evaluated from live edge state on every snapshot —
  * no sweep, window, or ack is involved — so a blocker closed by its PR merging
@@ -1173,7 +1330,8 @@ export function computeLanes(issues) {
     // issue still carries a machine flag (wip/needs-human) — a stage-less open
     // issue is otherwise a legitimate state: post-ship awaiting PR merge
     // (`sdlc:shipped`), or simply not (yet) in the pipeline. The ship-check
-    // park below is the one flagged zero-stage state that is legitimate.
+    // park and the trust park below are the flagged zero-stage states that are
+    // legitimate.
     // One exemption (#89): zero stages + `sdlc:shipped` + `sdlc:needs-human`
     // and no `sdlc:wip` is the post-pass ship-check park, awaiting a human
     // before merge — not corrupt. A zero-stage `sdlc:wip` is a fault whatever
@@ -1181,8 +1339,15 @@ export function computeLanes(issues) {
     const shipCheckPark =
       issue.labels.includes(SHIPPED_LABEL) && issue.labels.includes('sdlc:needs-human')
       && !issue.labels.includes(WIP_LABEL);
+    // Likewise (#88): zero stages + `sdlc:needs-human` on an untrusted,
+    // unvouched issue without `sdlc:wip` is the trust park, awaiting a human's
+    // vouch. Trust fails closed, so an outage that hides associations adds no
+    // fault here either.
+    const trustPark =
+      !issue.trusted && issue.labels.includes('sdlc:needs-human')
+      && !issue.labels.includes(WIP_LABEL);
     const zeroButFlagged =
-      stages.length === 0 && !shipCheckPark &&
+      stages.length === 0 && !shipCheckPark && !trustPark &&
       (issue.labels.includes(WIP_LABEL) || issue.labels.includes('sdlc:needs-human'));
     if (stages.length > 1 || zeroButFlagged) {
       integrity.push({ number: issue.number, stages });
@@ -1660,16 +1825,28 @@ export function planWorktreeSweep(trees) {
  * a previous snapshot is supplied — the arrivals/departures diff vs last cycle
  * plus per-list parked/hold deltas (so the near-identical parked/hold lists can
  * be reported as "no change" instead of re-listing every cycle). `issues` is
- * `[{ number, labels }]`. `prev` is either the legacy array of last cycle's open
- * issue numbers, or `{ current, parked, hold }` from the persisted state. Pure.
+ * `[{ number, labels, authorAssociation? }]`. `prev` is either the legacy array
+ * of last cycle's open issue numbers, or `{ current, parked, hold }` from the
+ * persisted state. `awaitingApproval` lists the open issues whose author is
+ * positively untrusted and that are not `sdlc:vouched` (#88), or is null when
+ * `trustAvailable` is false. Pure.
  */
-export function computeDigest(issues, prev = null) {
+export function computeDigest(issues, prev = null, { trustAvailable = true } = {}) {
   const prevObj = Array.isArray(prev) ? { current: prev } : prev;
   const prevNumbers = prevObj ? (prevObj.current ?? null) : null;
   const norm = (issues ?? []).map((i) => ({
     number: i.number,
     labels: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
+    authorAssociation: i.authorAssociation,
   }));
+  // Awaiting approval (#88): positively untrusted and unvouched, held or
+  // parked or not; null when the associations could not be read.
+  const awaitingApproval = trustAvailable
+    ? norm
+      .filter((i) => isUntrustedAssociation(i.authorAssociation) && !i.labels.includes(VOUCHED_LABEL))
+      .map((i) => i.number)
+      .sort((a, b) => a - b)
+    : null;
 
   const depths = {};
   for (const lane of WORKER_LANES.concat('queued')) depths[lane] = 0;
@@ -1703,7 +1880,9 @@ export function computeDigest(issues, prev = null) {
   const parkedDelta = prevObj && Array.isArray(prevObj.parked) ? diffSet(prevObj.parked, parked) : null;
   const holdDelta = prevObj && Array.isArray(prevObj.hold) ? diffSet(prevObj.hold, hold) : null;
 
-  return { depths, parked, hold, current, arrivals, departures, parkedDelta, holdDelta };
+  return {
+    depths, parked, hold, current, arrivals, departures, parkedDelta, holdDelta, awaitingApproval,
+  };
 }
 
 /**
@@ -2764,6 +2943,16 @@ function fetchIssueGraph(gh, states, { stopWhen = null, maxPages = 20, withBody 
  * eligible.
  */
 function snapshotOpenIssuesWithDeps(gh, log = () => {}, fields = 'number,labels,createdAt,title') {
+  return snapshotOpenIssuesWithTrust(gh, log, fields).issues;
+}
+
+/**
+ * `snapshotOpenIssuesWithDeps` plus whether the association query answered:
+ * `{ issues, associationsAvailable }`. `associationsAvailable` is false when
+ * the GraphQL pass failed (every association is then null); a writer keyed on
+ * an untrusted association must write nothing in that case (#88).
+ */
+function snapshotOpenIssuesWithTrust(gh, log = () => {}, fields = 'number,labels,createdAt,title') {
   const snapshot = snapshotOpenIssues(gh, fields);
   let graph;
   try {
@@ -2771,12 +2960,16 @@ function snapshotOpenIssuesWithDeps(gh, log = () => {}, fields = 'number,labels,
   } catch (err) {
     log(`deps: edge query FAILED (${String(err.message).split('\n')[0]}) — blocked gate NOT applied this cycle; eligibility is label-only`);
     log(`trust: author associations unavailable — only ${VOUCHED_LABEL} issues are eligible`);
-    return snapshot.map((i) => ({ ...i, authorAssociation: null }));
+    return {
+      issues: snapshot.map((i) => ({ ...i, authorAssociation: null })),
+      associationsAvailable: false,
+    };
   }
-  return snapshot.map((i) => {
+  const issues = snapshot.map((i) => {
     const g = graph.get(Number(i.number));
     return { ...i, blockedBy: g?.blockedBy ?? [], authorAssociation: g?.authorAssociation ?? null };
   });
+  return { issues, associationsAvailable: true };
 }
 
 /** Human-readable lock age. */
@@ -3305,6 +3498,145 @@ function cmdStageRepair(args, { gh, log }) {
   }
   gh(['issue', 'edit', issue, '--add-label', 'stage:intake']);
   log(`stage-repair: #${issue} added stage:intake`);
+}
+
+/**
+ * `sdlc trust-park [--apply]` (#88): give each open issue by a positively
+ * untrusted author that has no stage label, is not `sdlc:wip` or
+ * `sdlc:shipped`, and is not vouched, held or already parked a visible
+ * `sdlc:needs-human` park and one fixed comment naming the approve command.
+ * Dry run unless `--apply`. An association outage parks nothing (one
+ * `unavailable` line); an issue whose association is unknown is never a
+ * candidate. Each write is verify-before-write against a live re-read
+ * (`planTrustParkWrite`); the comment is posted once per issue — a trusted
+ * copy already on the issue means the label alone goes back.
+ */
+function cmdTrustPark(args, { gh, log }) {
+  const apply = args.includes('--apply');
+  const { issues, associationsAvailable } = snapshotOpenIssuesWithTrust(gh);
+  const plan = planTrustPark(issues, { available: associationsAvailable });
+  if (!plan.available) {
+    log('trust-park: unavailable — author associations could not be read; nothing parked');
+    return;
+  }
+  const s = plan.skipped;
+  const counts = [
+    ['vouched', s.vouched], ['hold', s.hold], ['needs-human', s['needs-human']],
+    ['wip', s.wip], ['shipped', s.shipped], ['staged', s.staged],
+    ['association unknown', s.unknown],
+  ].filter(([, n]) => n > 0);
+  if (counts.length) log(`trust-park: skipped: ${counts.map(([k, n]) => `${k} ${n}`).join(', ')}`);
+  if (!plan.candidates.length) {
+    log('trust-park: nothing to park');
+    return;
+  }
+  if (!apply) {
+    log(`trust-park: would park ${plan.candidates.map((n) => `#${n}`).join(', ')}`);
+    return;
+  }
+  let parked = 0;
+  let skipped = 0;
+  for (const n of plan.candidates) {
+    const issue = String(n);
+    let write;
+    try {
+      const live = fetchIssueTrust(gh, issue);
+      const comments = fetchLockComments(gh, issue);
+      if (!Array.isArray(comments)) throw new Error('comments are not a list');
+      write = planTrustParkWrite({
+        state: live.state,
+        isPullRequest: live.pullRequest,
+        labels: live.labels,
+        authorAssociation: live.authorAssociation,
+        alreadyCommented: hasTrustParkComment(comments),
+      });
+    } catch (err) {
+      write = { write: false, reason: `could not re-read #${issue} (${oneLine(String(err.message).split('\n')[0])})` };
+    }
+    if (!write.write) {
+      skipped += 1;
+      log(`trust-park: #${issue} skipped — ${write.reason}`);
+      continue;
+    }
+    try {
+      gh(['issue', 'edit', issue, '--add-label', 'sdlc:needs-human']);
+    } catch (err) {
+      skipped += 1;
+      log(`trust-park: #${issue} skipped — label write failed (${oneLine(String(err.message).split('\n')[0])})`);
+      continue;
+    }
+    parked += 1;
+    if (!write.comment) {
+      log(`trust-park: #${issue} parked (comment already present)`);
+      continue;
+    }
+    try {
+      gh(['issue', 'comment', issue, '--body', trustParkComment(issue)]);
+      log(`trust-park: #${issue} parked`);
+    } catch (err) {
+      // The label alone keeps the wait visible; the next cycle sees
+      // sdlc:needs-human and leaves the issue alone.
+      log(`trust-park: #${issue} parked (comment not posted — ${oneLine(String(err.message).split('\n')[0])})`);
+    }
+  }
+  log(`trust-park: parked ${parked}, skipped ${skipped}`);
+}
+
+const VOUCH_TTY_REFUSAL =
+  'vouch refused: run it yourself in a terminal — vouching is a human\'s decision and '
+  + 'automation never does it';
+
+/**
+ * `sdlc vouch <issue>` (#88): a human's approval of an issue by an untrusted
+ * author. Refuses unless stdin is a terminal (checked before any call; a guard
+ * against accidental automated use, beside the rule that automation never
+ * vouches), then
+ * re-reads the issue live and refuses a pull request or a closed issue. A
+ * trusted author, or an issue already vouched with nothing to remove, is a
+ * logged no-op. Otherwise ONE edit adds `sdlc:vouched` and, for the trust park
+ * (`sdlc:needs-human` with zero stage labels, not shipped), removes
+ * `sdlc:needs-human`; a park beside a stage label is left (`planVouch`).
+ */
+function cmdVouch(args, { gh, log, isTTY }) {
+  const atTerminal = typeof isTTY === 'function' ? isTTY() : isTTY;
+  if (atTerminal !== true) {
+    throw new SdlcError(VOUCH_TTY_REFUSAL, {
+      next: 'a human runs this command in their own terminal; never script it.',
+    });
+  }
+  const issue = requireIssue(args[0]);
+  let info;
+  try {
+    info = fetchIssueTrust(gh, issue);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`vouch refused: could not read #${issue} (${why})`, {
+      next: 'retry; if it persists, check `gh` auth.',
+    });
+  }
+  const plan = planVouch({
+    state: info.state,
+    isPullRequest: info.pullRequest,
+    labels: info.labels,
+    authorAssociation: info.authorAssociation,
+  });
+  const leftNote = 'sdlc:needs-human left in place — the issue has a stage label or is shipped, '
+    + 'so the park may be for another reason';
+  if (plan.action === 'refuse') {
+    throw new SdlcError(plan.reason === 'pull request'
+      ? `vouch refused: #${issue} is a pull request, not an issue`
+      : `vouch refused: #${issue} is not open`);
+  }
+  if (plan.action === 'noop') {
+    log(plan.reason === 'trusted'
+      ? `vouch: #${issue} is by a trusted author — nothing to do`
+      : `vouch: #${issue} already ${VOUCHED_LABEL} — nothing to do${plan.parkLeft ? `; ${leftNote}` : ''}`);
+    return;
+  }
+  const editArgs = ['issue', 'edit', issue, '--add-label', VOUCHED_LABEL];
+  if (plan.removePark) editArgs.push('--remove-label', 'sdlc:needs-human');
+  gh(editArgs);
+  log(`vouch: #${issue} vouched${plan.removePark ? '; trust park removed' : ''}${plan.parkLeft ? `; ${leftNote}` : ''}`);
 }
 
 function cmdContext(args, { gh, git, log }) {
@@ -5180,8 +5512,11 @@ function cmdDigest(args, { gh, log }, root) {
     prev = null;
   }
 
-  const snapshot = snapshotOpenIssues(gh, 'number,labels');
-  const d = computeDigest(snapshot, prev);
+  // The trust-carrying snapshot (#88), read quietly: an association outage is
+  // reported by the `awaiting approval: unavailable` line alone.
+  const { issues: snapshot, associationsAvailable } =
+    snapshotOpenIssuesWithTrust(gh, () => {}, 'number,labels');
+  const d = computeDigest(snapshot, prev, { trustAvailable: associationsAvailable });
 
   const fmtList = (nums) => (nums.length ? nums.map((n) => `#${n}`).join(', ') : 'none');
   // Diff-style: the parked/hold lists barely change cycle-to-cycle, so report
@@ -5206,6 +5541,7 @@ function cmdDigest(args, { gh, log }, root) {
   );
   log(fmtParkLine('parked (needs-human)', d.parked, d.parkedDelta));
   log(fmtParkLine('hold', d.hold, d.holdDelta));
+  log(`awaiting approval: ${d.awaitingApproval === null ? 'unavailable' : fmtList(d.awaitingApproval)}`);
   if (d.arrivals !== null) {
     log(`arrivals vs last cycle: ${d.arrivals.length ? d.arrivals.map((n) => `#${n}`).join(', ') : 'none'}`);
     log(`departures vs last cycle: ${d.departures.length ? d.departures.map((n) => `#${n}`).join(', ') : 'none'}`);
@@ -5383,7 +5719,7 @@ function cmdDeps(args, { gh, log }) {
 
 /**
  * `sdlc cycle-prep [--apply]`: the whole fixed, zero-judgment pre-dispatch
- * sequence in one shot — mint → maint-lock → lanes → gate --reap → deps-migrate → deps → sweep →
+ * sequence in one shot — mint → maint-lock → lanes → gate --reap → trust-park → deps-migrate → deps → sweep →
  * (git-maint → worktree-sweep → conflict-scan) → maint-release — emitting one
  * delimited, machine-readable report so the dispatcher runs `cycle-prep`,
  * reads it, spawns workers, then `digest`.
@@ -5396,7 +5732,7 @@ function cmdDeps(args, { gh, log }) {
  * held by another live run is a normal outcome (maintenance skipped, cycle
  * continues), NOT a cycle-prep failure, so its exit-1 signal is not propagated.
  * gate always reaps (verify-before-write, as dispatch Step 0 does). `--apply`
- * propagates to git-maint/node-modules/worktree-sweep/conflict-scan/deps
+ * propagates to trust-park/git-maint/node-modules/worktree-sweep/conflict-scan/deps
  * (default: preview — git-maint's `fetch origin --prune` is its one side effect).
  */
 function cmdCyclePrep(args, deps, root) {
@@ -5435,6 +5771,16 @@ function cmdCyclePrep(args, deps, root) {
 
     section('gate');
     cmdGate(['--reap'], deps, root);
+
+    // Visible park for issues by untrusted authors (#88): verify-before-write,
+    // one comment per issue, nothing at all when associations are unavailable.
+    // Follows --apply; a failure is logged and never fails the cycle.
+    section('trust-park');
+    try {
+      cmdTrustPark(apply ? ['--apply'] : [], deps, root);
+    } catch (err) {
+      log(`trust-park: skipped (${oneLine(String(err.message).split('\n')[0])})`);
+    }
 
     // Prose `Depends on #n` declarations → native edges, every cycle (not only
     // at adoption): an issue filed between cycles carries its dependencies as
@@ -5533,7 +5879,10 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc maint-release <run-id>       release the maintenance lock (idempotent)
   sdlc lanes    [--issue <N>]       per-lane depth + eligibility + stage-label integrity; --issue filters eligibility to <N> + prints a focus verdict
   sdlc stage-repair <issue>         Step 0b: add stage:intake; refuses untrusted, held, shipped
-  sdlc heal     [<lane>] [<issue>] [--progress]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
+  sdlc trust-park [--apply]         park open issues by untrusted, unvouched authors that have no stage label, no ${WIP_LABEL}, no ${SHIPPED_LABEL}:
+                                    +sdlc:needs-human and one fixed comment (verify-before-write; nothing when associations
+                                    are unavailable; dry run unless --apply)
+  sdlc heal    [<lane>] [<issue>] [--progress]  post-worker self-heal check (still locked?); lane-only auto-discovers stalled wip issues
                                     each STALLED line ends "owner <run-id>" or "owner unknown";
                                     --progress (issue forms) adds progress-stall lines, "progress OK" or "progress unavailable"
   sdlc post-check --capture <run-id>  snapshot the main checkout's git status before a worker spawns (.git/${STATUS_CAPTURE_DIR}/)
@@ -5553,8 +5902,13 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc deps --migrate [--apply]     prose "Depends on #n" lines → native blocked_by edges (dry run unless --apply)
   sdlc sweep    [--state <file>] [--window <hours>]  closed issues → the open issues they were blocking (native edges; read-only)
   sdlc sweep --ack [--state <file>] [--window <hours>]  mark the window's closes swept (run AFTER processing the work-list)
-  sdlc cycle-prep [--apply] [--issue <N>]  the whole pre-dispatch sequence in one shot (mint→maint-lock→lanes→gate --reap→deps-migrate→deps→sweep→git-maint→node-modules→worktree-sweep→conflict-scan→maint-release), one delimited report; --issue focuses only the lanes section on <N>
-  sdlc digest   [--state <file>]    depths, parked/hold, arrivals-diff vs last cycle
+  sdlc cycle-prep [--apply] [--issue <N>]  the whole pre-dispatch sequence in one shot (mint→maint-lock→lanes→gate --reap→trust-park→deps-migrate→deps→sweep→git-maint→node-modules→worktree-sweep→conflict-scan→maint-release), one delimited report; --issue focuses only the lanes section on <N>
+  sdlc digest   [--state <file>]    depths, parked/hold, awaiting approval, arrivals-diff vs last cycle
+
+  Human-only:
+  sdlc vouch    <issue>             approve an issue by an untrusted author: +${VOUCHED_LABEL}, and drop the trust park
+                                    (sdlc:needs-human on a zero-stage, unshipped issue) in the same edit; refused
+                                    without a terminal, a guard against accidental automated use (automation never vouches)
 
 Stages: ${STAGES.join(' → ')}`;
 
@@ -5563,6 +5917,8 @@ const COMMANDS = {
   emit: cmdEmit,
   advance: cmdAdvance,
   'stage-repair': cmdStageRepair,
+  'trust-park': cmdTrustPark,
+  vouch: cmdVouch,
   context: cmdContext,
   thread: cmdThread,
   worktree: cmdWorktree,
@@ -5604,6 +5960,11 @@ export function runSdlc(argv, deps = {}) {
     files = fs,
     readStdin = () => fs.readFileSync(0, 'utf8'),
     now = () => new Date(),
+    // `vouch` refuses without a terminal (#88): a guard against accidental
+    // automated use, beside the rule that automation never vouches. A function, read only
+    // by `vouch`: `tty.isatty(0)` answers like `process.stdin.isTTY` without
+    // opening the stdin stream other commands read with `fs.readFileSync(0)`.
+    isTTY = () => tty.isatty(0),
   } = deps;
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h') {
@@ -5614,7 +5975,7 @@ export function runSdlc(argv, deps = {}) {
   if (!handler) {
     throw new SdlcError(`unknown command "${command}"`, { verbatimTail: `\n${USAGE}` });
   }
-  handler(rest, { gh, git, npm, log, statSize, files, readStdin, now }, root);
+  handler(rest, { gh, git, npm, log, statSize, files, readStdin, now, isTTY }, root);
 }
 
 // Only run when invoked directly, so tests can import the pure helpers.

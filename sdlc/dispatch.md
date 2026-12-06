@@ -95,8 +95,9 @@ Where the binding's deterministic core provides it (gh-issue: `sdlc maint-lock <
 
 **`cycle-prep` — the whole pre-dispatch sequence in one shot.** Where the binding's core provides
 it, the fixed, zero-judgment sequence of Steps -1/0/0a (mint → maint-lock → lanes → gate --reap →
-deps → sweep → git-maint → node-modules → worktree-sweep → conflict-scan → maint-release) collapses into **one
-command** (gh-issue: `sdlc cycle-prep --apply`). It mints the run-id internally and prints it
+trust-park → deps-migrate → deps → sweep → git-maint → node-modules → worktree-sweep →
+conflict-scan → maint-release) collapses into **one command** (gh-issue: `sdlc cycle-prep
+--apply`). It mints the run-id internally and prints it
 verbatim on a `run-id: <id>` line — capture that line as the cycle's **single source of truth** —
 plus a `started: <iso>` line for the digest's wall-clock duration, and emits one delimited,
 sectioned report (`=== <section> ===` headers). **Read Steps 0/0a's results from that report;
@@ -109,7 +110,8 @@ default-branch update, the branches it would prune, the worktrees, conflict acti
 and changes nothing locally. Three things still happen in a preview: it takes and releases the
 machine lock, it fetches from `origin` with prune (remote-tracking refs only, so the reported
 prune list is exactly what `--apply` would act on), and the `gate` section still reaps stale
-`sdlc:wip` locks (verify-before-write).
+`sdlc:wip` locks (verify-before-write). The `trust-park` section follows `--apply` like the
+maintenance sections: a preview lists the issues it would park and writes nothing.
 
 Because the machine lock is a directory `mkdir` under `.git/`, it cannot be taken from inside a
 git worktree (there `.git` is a file, not a directory) — run maintenance only from the main
@@ -132,7 +134,28 @@ label): #a, #b (left alone: hold N, untrusted N, shipped N)`), and the ≠1-stag
 ineligible in every lane unless a human vouched for it (gh-issue: the `sdlc:vouched` label; the
 trust rule itself is the binding's) — the `untrusted` bucket. Never vouch for an issue yourself, and
 never claim, route or relabel one to get round the gate: vouching is a human's call after reading
-the issue.
+the issue. Never run the `vouch` op either (gh-issue: `sdlc vouch <issue>`); it is the human's
+tool. Its refusal without a terminal only guards against accidental automated use; this rule is
+what keeps automation from vouching.
+
+**Trust park — make the wait visible (`trust-park`, optional).** Where the binding's core offers
+it (gh-issue: `sdlc trust-park --apply`, the `=== trust-park ===` section of `cycle-prep`, right
+after `gate`; a dry run without `--apply`), this op parks every open issue whose author is
+positively untrusted, that has no `stage:*` marker, no live lock (`sdlc:wip`) and no
+`sdlc:shipped`, and that is not vouched, not on `sdlc:hold` and not already `sdlc:needs-human`:
+it adds `sdlc:needs-human` and posts one fixed comment that names the approve command and quotes
+nothing from the issue. Only an issue with no stage marker, no live lock and no shipped marker
+is parked, so the park is exactly what the `vouch` op lifts; a staged, locked or shipped
+untrusted issue is not parked and stays ineligible through the lane gate (the `untrusted`
+bucket). It writes nothing when the author associations could not be read (the report says
+`trust-park: unavailable`), and an issue whose association is unknown is never parked.
+Verify-before-write: each issue is re-read immediately before the write and skipped (logged
+with the reason) if it closed, its author is now trusted or unknown, it became vouched, held,
+parked, locked or shipped, or it gained a stage marker since the snapshot. It
+is idempotent: an issue
+whose park a human removed without vouching is parked again next cycle, but a comment already
+posted is never posted twice. A zero-stage issue on this park is not an integrity fault (Step
+0b). Record parked and skipped issues for the digest; a failure of the op never fails the cycle.
 
 **Blocking is read from the tracker's dependency edges (`dep-read`), never from markers or
 prose.** An issue with any **OPEN** blocker is ineligible in every lane this cycle — leave it out
@@ -270,8 +293,8 @@ issue where the count ≠ 1:
   `stage:intake` so the item enters the pipeline at the front, and record it for the digest.
   Intake is the safe re-entry — it re-routes (or reconciles already-shipped work) from there. A
   candidate is trusted or vouched, not on `sdlc:hold` and not `sdlc:shipped`. An untrusted,
-  unvouched issue with no stage marker is left alone: it is not an integrity fault, and only a
-  human vouches for it. A held one gains nothing from enrolment and is skipped. A shipped one
+  unvouched issue with no stage marker is not enrolled and is not an integrity fault; `trust-park`
+  (Step 0) parks it visibly until a human vouches for it. A held one gains nothing from enrolment and is skipped. A shipped one
   (ship's terminal ADVANCE set `sdlc:shipped`; its PR awaits the human merge) is not an escapee
   and is skipped; a human who wants it reworked removes `sdlc:shipped` or adds a stage marker,
   never you. A closed issue keeps the marker, so one reopened later (a revert) is skipped too
@@ -280,7 +303,11 @@ issue where the count ≠ 1:
   untrusted, unvouched, held or shipped issue (record the refusal; never work around it);
   another dispatch run may have repaired it already (then it skips — record that). A zero-stage
   issue carrying `sdlc:shipped` and `sdlc:needs-human` and not `sdlc:wip` is a post-pass
-  ship-check park (per-lane step 4), not an integrity fault: leave it alone for the human.
+  ship-check park (per-lane step 4), not an integrity fault: leave it alone for the human. A
+  zero-stage issue carrying `sdlc:needs-human` and not `sdlc:wip` whose author is untrusted and
+  that is not vouched is the trust park (Step 0, `trust-park`), not an integrity fault either:
+  do not enrol it or lift the park; when a human vouches for it the park goes and the next cycle
+  enrols it.
 - **Two or more `stage:*` markers → park, don't guess:** the correct stage depends on branch/PR
   state a snapshot can't adjudicate. `park` it (`sdlc:needs-human`, stage markers untouched,
   comment `sdlc-dispatch: multiple stage:* markers (<list>) — pipeline can't pick one; parked for
@@ -584,6 +611,10 @@ Finish with:
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
   (gh-issue: `sdlc digest`), depths, parked/hold lists, and the **arrivals/departures delta vs
   the last cycle** come from one fresh snapshot.
+- Awaiting approval: the open issues whose author is untrusted and that no human has vouched
+  for, parked or held or not (gh-issue: the digest's `awaiting approval: #a, #b` line, `none`,
+  or `unavailable` when the author associations could not be read), plus the issues
+  `trust-park` parked or skipped this cycle.
 - Token cost per lane plus cycle total, from each worker's completion notification (its
   `subagent_tokens` figure, including any resumes) — one line, `tokens: <lane> <n>k / … / total
   <n>k`. This is the trend line for spotting cost regressions across cycles. A stopped worker

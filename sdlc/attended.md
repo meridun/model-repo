@@ -25,7 +25,10 @@ The dispatcher never does any of these on its own, and a worker's report never a
 - Approving or rejecting a plan at `stage:queued` (the `advance` to `stage:build`, or back to
   `stage:design`).
 - Lifting a PARK, a budget-cap park included (`sdlc:needs-human`).
-- Vouching for an untrusted issue.
+- Vouching for an untrusted issue. The `vouch` op is the human's own tool (gh-issue: `sdlc vouch
+  <N>`, run in the human's terminal) and also lifts that issue's trust park. The session never
+  runs it. Its refusal without a terminal is a guard against accidental automated use; the rule
+  that automation never vouches is what governs.
 - Merging a PR, tagging a release, filing a follow-up issue.
 - Changing a cap or any other `PROFILE.md` value.
 

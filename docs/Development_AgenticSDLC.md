@@ -155,7 +155,13 @@ visually collides with a maturity or readiness axis rendered with icons.
 - `sdlc:hold` — human keep-off. No worker touches it.
 - `sdlc:vouched` — a human's go-ahead for an issue whose author is not trusted (the repo may be
   public). Without it such an issue is never eligible, claimed or enrolled; it vouches for the
-  issue, never for its comments.
+  issue, never for its comments. Until then the issue waits visibly: `sdlc digest` lists it as
+  `awaiting approval`, and, when it has no stage label, no `sdlc:wip` and no `sdlc:shipped`,
+  `sdlc trust-park` (each `cycle-prep`) adds `sdlc:needs-human` and one fixed comment (a staged,
+  locked or shipped one is only held back by the lane gate). A human approves with `sdlc vouch
+  <n>`, run in their own terminal, which adds the label and lifts that park in one edit; its
+  refusal without a terminal guards against accidental automated use, beside the rule that
+  automation never vouches.
 - `sdlc:shipped` — shipped, awaiting merge. Ship's terminal ADVANCE sets it as it removes
   `stage:ship`, so the integrity check does not re-enrol the stage-less issue at intake while its
   PR waits. A human removes it if the PR is closed unmerged or needs rework.
@@ -401,7 +407,8 @@ once. The dispatcher counts labels in the snapshot it already holds — no new q
 zero-stage issue to `stage:intake` (re-entering at the front for re-routing; only a trusted or
 vouched issue not on `sdlc:hold` and not `sdlc:shipped`, which `sdlc stage-repair` re-checks
 before writing) or parks a multi-stage one, leaving its labels untouched because a snapshot
-can't adjudicate the right stage.
+can't adjudicate the right stage. A zero-stage issue on the trust park (`sdlc:needs-human` on an
+untrusted, unvouched issue) is waiting for a vouch, not a fault.
 The CLI never creates either state; labels edited by hand or by outside tooling still can, so the
 runtime check stays.
 
@@ -431,8 +438,9 @@ or unknown lane labels routes to a human instead of being interpreted.
   the CLI computes the next eligible issue, claims it atomically, retries the next one on a lost
   race, and exits `idle` on an empty lane.
 - **`cycle-prep` — one delimited report per cycle.** The pre-dispatch sequence
-  (mint → maint-lock → lanes → gate --reap → deps → sweep → git-maint → node-modules →
-  worktree-sweep → conflict-scan → maint-release) is fixed and zero-judgment, so it collapses into one command
+  (mint → maint-lock → lanes → gate --reap → trust-park → deps-migrate → deps → sweep → git-maint →
+  node-modules → worktree-sweep → conflict-scan → maint-release) is fixed and zero-judgment, so it
+  collapses into one command
   emitting one machine-readable report; the dispatcher then spends its round-trips on the only
   real decision, which workers to spawn. It is a **composer, not a reimplementation** — each
   section literally invokes the standalone subcommand, so their invariants and tests carry over
@@ -440,8 +448,8 @@ or unknown lane labels routes to a human instead of being interpreted.
   holds the maintenance lock and releases it in a `finally`; a lock held elsewhere is *reported and
   skipped*, never a cycle failure. It cannot run from inside a worktree (the lock is a directory
   under a real `.git`), which is why the dispatcher only ever runs it in the main checkout.
-  Without `--apply` it is a preview: every maintenance section (`git-maint`, `node-modules`,
-  `worktree-sweep`, `conflict-scan`, `deps`) reports what it would change and changes nothing
+  Without `--apply` it is a preview: every maintenance section (`trust-park`, `git-maint`,
+  `node-modules`, `worktree-sweep`, `conflict-scan`, `deps`) reports what it would change and changes nothing
   locally. Three things still happen: the lock is taken and released, `git-maint` runs
   `fetch origin --prune` (remote-tracking refs only), and the gate still reaps stale locks.
   `--issue <N>` (and `lanes --issue <N>`) is the focused-dispatch filter: depths, ineligible

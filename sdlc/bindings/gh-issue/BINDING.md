@@ -21,9 +21,10 @@ issue is awaiting its PR's merge rather than a triage escapee.
 
 Every marker is a **label**; the taxonomy and a `gh` script to create them are in
 [`labels.md`](labels.md). Every open issue carries **exactly one** `stage:*` label — the dispatcher
-enforces it (Step 0b; `stage-repair` / `park`) for trusted or vouched issues; an untrusted issue
-with no stage label is left alone, and so is one carrying `sdlc:shipped` (shipped, awaiting
-merge). A stage-less issue with `sdlc:shipped` and `sdlc:needs-human` and no `sdlc:wip` is a
+enforces it (Step 0b; `stage-repair` / `park`) for trusted or vouched issues. An untrusted,
+unvouched issue with no stage label is not enrolled; `sdlc trust-park` parks it visibly until a
+human approves it (below). One carrying `sdlc:shipped` (shipped, awaiting merge) is not enrolled
+either. A stage-less issue with `sdlc:shipped` and `sdlc:needs-human` and no `sdlc:wip` is a
 failed post-pass ship check's park (`post-check`), not an integrity fault; `sdlc lanes` does not
 list it. A stage label beside `sdlc:shipped` wins, and every CLI transition that adds a stage
 label drops `sdlc:shipped`. Nothing clears a stale one automatically: when a shipped PR is closed
@@ -45,6 +46,30 @@ author, a missing or unrecognised value) is untrusted: unknown trust is untruste
   enrolled unless it carries **`sdlc:vouched`**. Only users with triage rights can add a label,
   so the label is itself the trusted signal: a human adds it after reading the issue, and
   automation never does. Vouching covers the issue's title and body, never its comments.
+- **Trust park.** Each cycle, `sdlc trust-park --apply` (the `=== trust-park ===` section of
+  `cycle-prep`) parks every open issue whose `authorAssociation` is a non-empty value outside the
+  trusted set, that has no `stage:*` label, and that carries none of `sdlc:wip`,
+  `sdlc:shipped`, `sdlc:vouched`, `sdlc:hold`, `sdlc:needs-human` (only an issue with no stage
+  label, no live lock and no `sdlc:shipped` is parked; a staged, locked or shipped one stays in
+  the lanes' `untrusted` bucket): it adds `sdlc:needs-human`, then posts once per issue this fixed
+  comment, with `<issue>` replaced by the issue number:
+
+  ```text
+  sdlc-dispatch: this issue was not filed by a trusted author of this repository, so the pipeline will not work it until an authorized user approves it (gh-issue: `sdlc vouch <issue>`, run by a human).
+  ```
+
+  Only the issue number is substituted; nothing from the issue is quoted. An association outage
+  parks nothing (`trust-park: unavailable — …`), and an issue with no association is never
+  parked.
+- **Approving.** A human with triage rights runs `sdlc vouch <n>` in their own terminal. Without
+  a terminal it refuses (`vouch refused: run it yourself in a terminal — …`); that is a guard
+  against accidental automated use, beside the standing rule that automation never vouches. It
+  re-reads the
+  issue, refuses a PR or a closed issue, does nothing for a trusted author, and otherwise makes
+  one `gh issue edit` that adds `sdlc:vouched` and, when the issue is on the trust park
+  (`sdlc:needs-human` with no `stage:*` label and no `sdlc:shipped`), removes `sdlc:needs-human`.
+  A `sdlc:needs-human` beside a stage label stays (it may be another park; lift it by hand).
+  Adding `sdlc:vouched` and removing the park by hand in the GitHub UI is equivalent.
 - **Comments.** Every marker parser in the CLI — `sdlc:claim`, `sdlc:emit`, the legacy
   `ADVANCE`/`BOUNCE`/`PARK`/`CONTINUE` lines, `sdlc-dispatch: reaped`,
   `sdlc-dispatch: released`, the conflict-nudge dedupe — ignores a comment whose author is
@@ -200,17 +225,19 @@ fallback, normative for what the op must do.
 | `advance` | `sdlc advance <issue> <stage>` (drops a leftover `sdlc:shipped`) | re-read labels, then swap; remove `sdlc:shipped` if present |
 | `stage-repair` | `sdlc stage-repair <issue>` for each issue on the lanes report's `enrol` line: re-reads labels and author trust, then adds `stage:intake` (`stage-repair: #<n> added stage:intake`); already staged → `stage-repair: #<n> skipped — already stage:<s> …`; refuses an untrusted unvouched, held, shipped (`sdlc:shipped`), multi-stage or closed issue or a PR (`stage-repair refused: …`) | re-read labels and `author_association`; trusted or vouched, not `sdlc:hold`, not `sdlc:shipped`, zero stage labels → `gh issue edit <n> --add-label stage:intake` |
 | `park` | — (a failed post-pass check: `sdlc post-check … --apply`) | `gh issue edit <n> --add-label sdlc:needs-human` + `sdlc-dispatch: …` comment |
+| `trust-park` | `sdlc trust-park [--apply]` (every `cycle-prep --apply`, the `=== trust-park ===` section, right after `gate`). Dry run: `trust-park: would park #a, #b` or `trust-park: nothing to park`. `--apply` re-reads each candidate (REST issue + comments) immediately before writing, then `gh issue edit <n> --add-label sdlc:needs-human` and `gh issue comment <n> --body <the §3 comment>`, logging `trust-park: #<n> parked`, `… parked (comment already present)` (a trusted comment already starts with the fixed text), `… parked (comment not posted — <error>)`, or `trust-park: #<n> skipped — <reason>` (closed, a PR, author now trusted or unknown, now vouched, held, parked, `sdlc:wip` or `sdlc:shipped`, now has a stage label, or the re-read failed), then `trust-park: parked <p>, skipped <s>`. A `trust-park: skipped: …` line counts untrusted issues not parked (vouched, hold, needs-human, wip, shipped, staged, association unknown): only an issue with no `stage:*` label, no `sdlc:wip` and no `sdlc:shipped` is parked. An association outage prints only `trust-park: unavailable — author associations could not be read; nothing parked` | for each open issue whose `author_association` is a non-empty value outside OWNER/MEMBER/COLLABORATOR, no `stage:*` label, and none of `sdlc:wip`, `sdlc:shipped`, `sdlc:vouched`, `sdlc:hold`, `sdlc:needs-human`: re-read it, add `sdlc:needs-human`, and post the §3 comment unless a trusted comment already starts with it |
+| `vouch` | `sdlc vouch <n>` — **human only**, refused unless stdin is a terminal (before any `gh` call; a guard against accidental automated use, beside the rule that automation never vouches). Re-reads the issue; refuses a PR (`vouch refused: #<n> is a pull request, not an issue`) or a closed issue; a trusted author → `vouch: #<n> is by a trusted author — nothing to do`; already vouched with nothing to remove → `vouch: #<n> already sdlc:vouched — nothing to do`. Otherwise one `gh issue edit <n> --add-label sdlc:vouched [--remove-label sdlc:needs-human]` (the remove only for the trust park: no `stage:*` label, not `sdlc:shipped`), logging `vouch: #<n> vouched; trust park removed`, `vouch: #<n> vouched`, or `vouch: #<n> vouched; sdlc:needs-human left in place — …` | a human adds `sdlc:vouched` in the GitHub UI and, for the trust park, removes `sdlc:needs-human` |
 | `held-finding` | `sdlc held-finding <issue> <run-id> --file <path>` — the dispatcher's form: it writes the result's `held_finding` text with its file-write tool to a scratch file outside the checkout, passes it with `--file`, then deletes the scratch file; never `echo` the text and never put it in a here-doc or any command line. The command reads the file verbatim (never modifies or deletes it; without `--file` it reads stdin, for manual use), writes the detail to `<main checkout>/.git/sdlc-held/<yyyymmddThhmmssZ>-<issue>-<run-id>.md` (directory mode `0o700`, exclusive create, file mode `0o600`) and prints only `held-finding: #<issue> held at <path>`. No `gh` call; its only git calls are the `rev-parse` reads that resolve the main checkout. Refuses, writing nothing: an empty or unreadable source, a `--file` value that is empty, repeated or holds a control character, an unknown option, a bad issue or run-id, or a target file that already exists | write the file by hand under the main checkout's `.git/` (untracked by construction) with a file-write tool; never echo the detail or put it in a here-doc |
 | `dep-migrate` | `sdlc deps --migrate --apply` (every `cycle-prep --apply`, the `=== deps-migrate ===` section, before `deps`; dry run without `--apply`); prose in an untrusted, unvouched issue's body is skipped (`deps --migrate: skipped #<n> — untrusted author, …`) | §6 per prose line, by hand, trusted or vouched issues only |
 | `readiness-derive` | `sdlc deps --apply` (every `cycle-prep --apply`); `LINT` lines: `label-only-blocked`, `cycle` | skip — the labels are optional |
 | `sweep-ack` | `sdlc sweep --ack` **after** processing the work-list (at-least-once delivery) | none — the sweep is bounded by its ~24 h window and idempotent |
 
 **Dispatcher shortcuts.** `sdlc cycle-prep --apply` runs the whole zero-judgment pre-dispatch
-sequence (mint → maint-lock → lanes → gate --reap → deps → sweep → git-maint → node-modules →
-worktree-sweep → conflict-scan → maint-release) and prints one delimited `=== section ===` report
-plus `run-id:` and `started:` lines — read Steps 0/0a from it, don't re-run the commands. Without
-`--apply`, `cycle-prep` is a preview: `git-maint`, `node-modules`, `worktree-sweep`, `conflict-scan`
-and `deps` run dry, except that the machine lock is still taken and released, `git-maint` still runs
+sequence (mint → maint-lock → lanes → gate --reap → trust-park → deps-migrate → deps → sweep →
+git-maint → node-modules → worktree-sweep → conflict-scan → maint-release) and prints one
+delimited `=== section ===` report plus `run-id:` and `started:` lines — read Steps 0/0a from it,
+don't re-run the commands. Without `--apply`, `cycle-prep` is a preview: `trust-park`,
+`git-maint`, `node-modules`, `worktree-sweep`, `conflict-scan` and `deps` run dry, except that the machine lock is still taken and released, `git-maint` still runs
 `git fetch origin --prune` (remote-tracking refs only), and `gate --reap` still reaps.
 `sdlc git-maint` on its own is likewise a dry run unless given `--apply`. With `--issue <N>` it is
 the focused form (`focus.md`): only the `=== lanes ===` eligibility is filtered to #N, plus a
@@ -224,7 +251,10 @@ capped worker's lock at any age (self-heal and the pass caps). `sdlc post-check 
 --apply` after each non-IDLE result, `sdlc post-check --idle <run-id>-<lane>` after each IDLE
 result (`dispatch.md` per-lane steps 3 and 4); `sdlc held-finding`
 stores a result's `held_finding`. `sdlc digest` prints depths,
-parked/hold lists, and the arrivals/departures delta vs the last cycle.
+parked/hold lists, an `awaiting approval: #a, #b` line (open issues by an untrusted author with no
+`sdlc:vouched`; `none`, or `unavailable` when associations could not be read), and the
+arrivals/departures delta vs the last cycle. `sdlc vouch <n>` is the human's approve command and
+never the dispatcher's.
 `sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
 worker's trust-filtered view of an issue. `sdlc worktree <issue> <type>/<issue>-<slug>` adds the
 issue worktree at `<WORKTREE_ROOT>/<issue>` on that branch (a missing or non-conforming branch is
