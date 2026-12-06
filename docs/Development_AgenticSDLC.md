@@ -381,7 +381,10 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   checkout unchanged, claim before outcome, reported head is the remote head, intake sections
   present, ship evidence at the audited SHA) and parks the issue on a failure, unless another
   run has since recorded a newer outcome on it; a held
-  security-sensitive finding goes to a private local file, never the tracker or the digest.
+  security-sensitive finding goes to a private local file, never the tracker or the digest. The
+  prompt head gathers the dispatcher's prohibitions in one "The dispatcher never" list, and a
+  cycle runs as if unattended: it never asks or waits, and it records a command the harness
+  refused on a digest `refused:` line instead of routing around it.
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
   filtered to one issue via `cycle-prep --issue <N>`. Because the dispatcher re-runs a lane
@@ -395,7 +398,7 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   what stays with the human, the session-start check, a maintenance cycle, running one issue with
   `focus.md`, the queued gate, answering a PARK, the digest, and building a held issue by hand;
   the checks after each worker now live in `dispatch.md`. `dispatch.md` and `focus.md` stay binding; it adds no lane
-  behavior.
+  behavior, and it points at `dispatch.md`'s "The dispatcher never" list rather than restating it.
 - **Manual.** Paste a lane prompt into a session; it does one item, minting its own run-id for the
   claim comment. Claims deconflict per issue, so manual and scheduled runs coexist — which makes
   manual the right mode for exercising an unproven tail before trusting it to the clock.

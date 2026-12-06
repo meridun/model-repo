@@ -76,7 +76,10 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
   residual trust risks in view (the repo is public). Machine lock
   `.git/sdlc-maint.lock`; issue-scoped worktrees at `<WORKTREE_ROOT>/<issue#>`; lane tiers per
   `dispatch.md`'s table; shared dependency install not applicable (zero dependencies — the
-  `node-modules` step is a no-op).
+  `node-modules` step is a no-op). Expected main-checkout state: the main checkout carries an
+  owner-held uncommitted change to `.claude/settings.json`. The dispatcher and workers leave it
+  alone (never stage, stash, commit or revert it); a digest or claim `status:` line showing it is
+  expected, not a fault.
 - **VP5 quality bars:** the commands above; no linter, so the lint gate is the two static
   checks; `KNOWN_ENV_LIMITS` declares the prompt-only substitute for the real run.
 - **Deterministic core:** `<SDLC_CLI>` owns every operation `BINDING.md` marks **CLI**.

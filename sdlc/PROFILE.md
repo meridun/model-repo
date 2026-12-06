@@ -72,7 +72,8 @@ State this project's answer to each; the Composability doc lists the options.
 - **VP2 topology:** single repo or multi-repo, and how the repos relate.
 - **VP3 modules:** design UX track, PSI lane and lessons loop — each on or off.
 - **VP4 dispatcher:** trigger (scheduled, focused or attended runs), machine lock, worktree
-  location, lane tiers, shared dependency install.
+  location, lane tiers, shared dependency install, expected main-checkout state (any uncommitted
+  change the dispatcher must leave alone, so a digest reader does not take it for a fault).
 - **VP5 quality bars:** the commands above, and any `KNOWN_ENV_LIMITS` substitute.
 - **Deterministic core:** whether `<SDLC_CLI>` is bound, and which operations it owns.
 
