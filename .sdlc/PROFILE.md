@@ -67,10 +67,13 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 - **VP2 topology:** single repo.
 - **VP3 modules:** design UX track **off** (`DESIGN_ARTIFACTS` unbound — spec track only); PSI
   lane **off**; lessons loop **on** (`LESSONS_DIR` bound).
-- **VP4 dispatcher:** trigger is **manual, focused runs only** (`focus.md`, one issue at a time) —
-  no scheduled task is registered for this repo. The trusted-author gate it waited on now exists
-  (the binding's author-trust rule and `sdlc:vouched`); registering one stays the owner's call, made
-  with the binding's residual trust risks in view (the repo is public). Machine lock
+- **VP4 dispatcher:** trigger is **a scheduled task** (`sdlc-dispatch`, every 2 hours, one
+  `dispatch.md` cycle per run), plus manual focused runs (`focus.md`) under `attended.md`. Work
+  is released by hand: the owner files issues with `sdlc:hold` and removes the hold one issue at
+  a time, worker discoveries arrive held, and an untrusted author's issue stays parked until a
+  human runs `sdlc vouch`. The human gates are unchanged: plan approval at `stage:queued`, the
+  merge, and every PARK. Registering the task was the owner's call, made with the binding's
+  residual trust risks in view (the repo is public). Machine lock
   `.git/sdlc-maint.lock`; issue-scoped worktrees at `<WORKTREE_ROOT>/<issue#>`; lane tiers per
   `dispatch.md`'s table; shared dependency install not applicable (zero dependencies — the
   `node-modules` step is a no-op).
