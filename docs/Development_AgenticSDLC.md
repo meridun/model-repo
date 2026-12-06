@@ -373,7 +373,8 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   ([adoption § 8a](Development_SdlcAdoption.md#8a-dispatch-telemetry-optional)). After each
   worker returns, step 4 also runs five post-pass checks keyed off the trusted thread (main
   checkout unchanged, claim before outcome, reported head is the remote head, intake sections
-  present, ship evidence at the audited SHA) and parks the issue on a failure; a held
+  present, ship evidence at the audited SHA) and parks the issue on a failure, unless another
+  run has since recorded a newer outcome on it; a held
   security-sensitive finding goes to a private local file, never the tracker or the digest.
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
