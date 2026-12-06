@@ -154,6 +154,9 @@ Otherwise, in the issue's worktree (`<WORKTREE_ROOT>/<issue#>`) on build's branc
 One-line result (a return value to the dispatcher, **not** a shell command — no redirects,
 no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 `SHIP: <#issue> → ADVANCE(PR open)|BOUNCE(build)|PARK — <reason>`.
+When this pass pushed the branch, set `head` in the JSON result block to the PR head SHA after
+the docs commit and push (`git rev-parse HEAD` after the push); the dispatcher checks it against
+the remote.
 
 ---
 

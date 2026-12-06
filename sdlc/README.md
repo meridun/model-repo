@@ -225,8 +225,10 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      `### Discoveries` list, because both are tracker text and the tracker may be public. PARK
      this item instead, with a comment that names no detail of the finding (no path, command,
      symptom or weakness class), only that a finding is held for the owner. Give the detail only
-     in your reply to the dispatcher, never in tracker text: not a comment, the emit body, a
-     filed issue, a commit message or a branch name.
+     in your reply to the dispatcher, in the result block's `held_finding` field (STOP), never in
+     tracker text: not a comment, the emit body, a filed issue, a commit message or a branch
+     name. The dispatcher writes it to a private, untracked local sink (`held-finding`;
+     `dispatch.md` per-lane step 4), and its digest names only where the finding is held.
 3. **EMIT exactly one outcome** — ADVANCE, BOUNCE, or PARK (build also defines CONTINUE, intake
    CLOSE) — never silent. **Every outcome releases the lock** (`sdlc:wip` off) on the way out.
 
@@ -292,6 +294,13 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      `filed` | `noted` | `existing` | `overflow` | `unfiled` (`unfiled`: no `discover` op in this
      binding). Absent or empty means no discoveries and is a no-op for the dispatcher; the field
      never changes how `outcome` or `next_stage` is read.
+   - `head` *(optional)*: the 7 to 40 hex SHA of the issue branch head this pass pushed (build,
+     verify and ship set it whenever they push). The dispatcher's post-pass check compares it with the
+     remote (`dispatch.md` per-lane step 4). Absent means no push to check.
+   - `held_finding` *(optional)*: the detail of a held security-sensitive finding, set only on
+     the PARK that holds one (WORK, *Discoveries*). Only the dispatcher reads it: it writes the
+     detail to its private sink and never repeats it. Absent means none.
+   - Neither optional field changes how `outcome` or `next_stage` is read.
    - The block is always the **last** element of the reply, exactly one per reply. A lane a project
      configures to process multiple items in one pass returns an **array** of result objects, one
      per item.

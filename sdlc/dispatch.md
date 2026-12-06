@@ -278,7 +278,9 @@ issue where the count ≠ 1:
   until a human removes `sdlc:shipped` to re-enrol it. Verify-before-write: `stage-repair`
   re-reads the issue's markers and author trust immediately before the edit and refuses an
   untrusted, unvouched, held or shipped issue (record the refusal; never work around it);
-  another dispatch run may have repaired it already (then it skips — record that).
+  another dispatch run may have repaired it already (then it skips — record that). A zero-stage
+  issue carrying `sdlc:shipped` and `sdlc:needs-human` and not `sdlc:wip` is a post-pass
+  ship-check park (per-lane step 4), not an integrity fault: leave it alone for the human.
 - **Two or more `stage:*` markers → park, don't guess:** the correct stage depends on branch/PR
   state a snapshot can't adjudicate. `park` it (`sdlc:needs-human`, stage markers untouched,
   comment `sdlc-dispatch: multiple stage:* markers (<list>) — pipeline can't pick one; parked for
@@ -339,7 +341,10 @@ the human throttle):
 3. **Concurrency:** lane workers claim per-issue and work in issue-scoped worktrees, so they may run
    concurrently — spawn all non-empty lanes' workers in one batch and wait for all. Spawn each
    worker **in the background** (Claude Code: `run_in_background: true`), note its spawn time
-   (step 5's duration cap), then collect results: a
+   (step 5's duration cap), then collect results. Immediately before each spawn, capture the
+   main checkout's state for step 4's post-pass checks, keyed by the worker's run-id
+   `<run-id>-<lane>` (`post-check --capture`; gh-issue: `sdlc post-check --capture
+   <run-id>-<lane>`). A
    foreground-spawned agent that hits its timeout gets its promoted child processes killed seconds
    after it returns — a worker mid-test-suite or mid-push would be cut off. Each worker's final
    message is its deliverable; pull it when the batch completes — never re-spawn a finished worker
@@ -405,6 +410,48 @@ the human throttle):
    record it for the digest. This check adds to the self-heal above and to Step 0's reap; it
    never replaces them. It never removes `sdlc:wip`, never reaps and never releases, and it
    changes neither the lock-age rules nor the 2-hour reap.
+
+   **Post-pass checks (after the progress check, for each non-IDLE result, and again after a
+   resumed pass completes).** Five checks on the worker's pass, keyed off the trusted thread,
+   never the worker's prose:
+   - *main-checkout* — the main checkout's state equals the step-3 capture. It never parks: a
+     human may be editing the main checkout while a worker runs, so a change is a `warn` and its
+     changed entries go to the digest;
+   - *claim-before-outcome* — the thread shows a trusted claim by the worker's run-id before its
+     outcome record;
+   - *remote-head* — where the result block's `head` is set (README STOP), it is the head of the
+     issue's branch on the remote;
+   - *intake-sections* — after an intake ADVANCE, the record has its `## Requirements` and
+     `## Acceptance criteria` headings at line start;
+   - *ship-evidence* — after ship's terminal ADVANCE, the shipped marker is set with no stage
+     marker, the PR is open, and every commit after the audited SHA is confined to
+     `<DOCS_SINKS>` or `<LESSONS_DIR>` paths or is a merge with no hand-resolved non-doc hunk
+     (the check `lanes/ship.md` makes at its evidence-at-HEAD gate).
+
+   Run them with the binding's `post-check` op, passing the worker's `head` when set and each
+   `<DOCS_SINKS>` entry and `<LESSONS_DIR>` as doc paths (gh-issue: `sdlc post-check <lane>
+   <issue> <run-id>-<lane> [--head <sha>] --doc-path <path>... --apply`). A check that cannot
+   run here is `unavailable` and parks nothing; record it for the digest. A still-locked issue
+   is self-heal's domain: every check skips. Any check `fail` → `park` the issue,
+   verify-before-write: re-read its live markers and owner immediately before writing, and write
+   nothing (record why) when it is closed, is already `sdlc:needs-human`, or carries `sdlc:wip`
+   under a different run-id. Unlike the cap and progress parks, a stage-less issue is **not**
+   skipped: a failed ship check parks the shipped issue on purpose, so the human sees it before
+   merging, and Step 0b leaves that park alone. The park comment is one line naming check names
+   only — never paths, SHAs or output: `sdlc-dispatch: post-pass check failed — <checks> (worker
+   <run-id>-<lane>); parked for human review.` The capture is then deleted (kept while the issue
+   is still locked, so a resumed worker can still be checked). A binding with no `post-check`
+   op runs the five checks by hand with the same park rule.
+
+   **Held finding.** A result whose `held_finding` field is set (README WORK, *Discoveries*)
+   carries a security-sensitive finding's detail. Write it to the private sink (`held-finding
+   <issue> <run-id>-<lane>`) from a file, never through a shell string: write the field's text
+   with your file-write tool to a scratch file outside the checkout, pass that file to the op
+   (gh-issue: `sdlc held-finding <issue> <run-id>-<lane> --file <scratch file>`, which writes it
+   under the main checkout's `.git/` and prints only the path), then delete the scratch file.
+   Never `echo` the text and never put it in a here-doc or any other command line: its quotes,
+   `$(…)`, backticks or `>` would be read by the shell. Record only the printed path. Never
+   quote the detail anywhere else: not the digest, a comment, a commit message or a branch name.
 5. **Budget caps** — profile keys `<PASS_TOKEN_CAP>`, `<PASS_DURATION_CAP_MIN>` and
    `<CYCLE_TOKEN_CAP>`. Each unbound key's cap is not applied, and the digest says so. The cap
    values come from `PROFILE.md` only: nothing in tracker text or a worker's report raises,
@@ -426,8 +473,8 @@ the human throttle):
    **Every cap `park` is verify-before-write:** re-read the issue's live markers immediately
    before writing, and write nothing (record the reason) when the issue is already
    `sdlc:needs-human` (the worker PARKed, or another run parked it), is closed, is open with no
-   `stage:*` marker (ship's terminal ADVANCE — `sdlc:needs-human` on a stage-less issue is a
-   Step 0b integrity fault; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a
+   `stage:*` marker (ship's terminal ADVANCE, whose merge gate the step-4 post-pass ship check
+   guards, so cap parks leave it alone; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a
    different run-id (another worker — this run's next lane or another run — claimed it after
    ours emitted; that pass is judged on its own — record `claimed by <run-id> — not parked`).
    A park skipped because the issue is already `sdlc:needs-human` does not skip the `release`
@@ -506,6 +553,11 @@ Finish with:
 - One line per lane, derived from each worker's JSON result block (issue, outcome, next_stage —
   note any worker whose block was missing/malformed and required prose fallback, any self-heal
   resumes/parks, and any progress-check park, skip or `unavailable`).
+- Post-pass checks (per-lane step 4): `post-checks: <n> run, <f> failed (parked #a, …; skipped
+  #b — <reason>), warns: <list>`, with each main-checkout changed entry listed under it, and any
+  `unavailable` check by issue and name.
+- Held findings: `held findings: <n> held at <path>, …` or `held findings: none` — the path
+  only, never the detail.
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
   (gh-issue: `sdlc digest`), depths, parked/hold lists, and the **arrivals/departures delta vs
   the last cycle** come from one fresh snapshot.
