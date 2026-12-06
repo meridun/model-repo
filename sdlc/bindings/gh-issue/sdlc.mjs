@@ -1821,6 +1821,25 @@ export function planWorktreeSweep(trees) {
 }
 
 /**
+ * Whether a local branch whose tip is an ancestor of `origin/<DEFAULT_BRANCH>`
+ * counts as landed. Ancestry alone is not enough (#101): a branch freshly cut
+ * from the default branch, with no commits of its own, is an ancestor too, so
+ * ancestry counts only for a branch that was pushed — its remote-tracking ref
+ * `refs/remotes/origin/<branch>` exists, or its configured upstream is that
+ * same-named origin ref (the config survives a post-merge remote delete and
+ * prune). A fresh branch has no upstream or tracks `origin/<DEFAULT_BRANCH>`,
+ * so it never passes. Pure.
+ *
+ * @param {{branch: string, ancestor: boolean, remoteBranchExists: boolean, upstream: string}} input
+ * @returns {boolean}
+ */
+export function isLandedByAncestry({ branch, ancestor, remoteBranchExists, upstream } = {}) {
+  if (ancestor !== true || typeof branch !== 'string' || branch === '') return false;
+  if (remoteBranchExists === true) return true;
+  return typeof upstream === 'string' && upstream === `refs/remotes/origin/${branch}`;
+}
+
+/**
  * Digest numbers from a snapshot: per-lane depth, parked/hold lists, and — when
  * a previous snapshot is supplied — the arrivals/departures diff vs last cycle
  * plus per-list parked/hold deltas (so the near-identical parked/hold lists can
@@ -5324,10 +5343,13 @@ function cmdWorktreeSweep(args, { git, gh, log, statSize = (p) => fs.statSync(p)
       strays = [];
     }
 
-    // branchGone/merged: no branch ref, OR the branch is ancestry-merged into
-    // origin/<DEFAULT_BRANCH>, OR its PR is MERGED. All are positive "landed"
-    // signals — none fires on a fresh never-pushed branch, so in-progress work
-    // is safe.
+    // branchGone/merged: no branch ref, OR the branch was pushed and is
+    // ancestry-merged into origin/<DEFAULT_BRANCH>, OR its PR is MERGED.
+    // Ancestry counts only for a pushed branch (isLandedByAncestry): a fresh
+    // never-pushed branch is an ancestor of origin/<DEFAULT_BRANCH> too, so
+    // ancestry alone would remove a just-created, commit-less worktree (#101).
+    // Residual edge: a branch pushed before it has any commits of its own still
+    // looks landed by ancestry while its issue is open.
     let branchGone = false;
     if (!t.branch) {
       branchGone = true; // detached worktree with no branch
@@ -5336,11 +5358,30 @@ function cmdWorktreeSweep(args, { git, gh, log, statSize = (p) => fs.statSync(p)
         git(['show-ref', '--verify', '--quiet', `refs/heads/${t.branch}`]);
         // branch exists locally — check merged / PR state
         let merged = false;
+        let ancestor = false;
         try {
           git(['merge-base', '--is-ancestor', t.branch, `origin/${DEFAULT_BRANCH}`]);
-          merged = true;
+          ancestor = true;
         } catch {
-          merged = false;
+          ancestor = false;
+        }
+        if (ancestor) {
+          let remoteBranchExists = false;
+          try {
+            git(['show-ref', '--verify', '--quiet', `refs/remotes/origin/${t.branch}`]);
+            remoteBranchExists = true;
+          } catch {
+            remoteBranchExists = false;
+          }
+          let upstream = '';
+          try {
+            upstream = String(
+              git(['for-each-ref', '--format=%(upstream)', `refs/heads/${t.branch}`]) ?? '',
+            ).split(/\r?\n/)[0].trim();
+          } catch {
+            upstream = '';
+          }
+          merged = isLandedByAncestry({ branch: t.branch, ancestor, remoteBranchExists, upstream });
         }
         if (!merged) {
           try {

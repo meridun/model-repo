@@ -292,7 +292,10 @@ that refusal as "in use — leave it", never force.
    the digest. Omit on hosts that install per worktree.
 5. **Worktree sweep:** `git worktree list`. For each `<WORKTREE_ROOT>/<issue#>` worktree whose branch
    is merged to `<DEFAULT_BRANCH>` (checks in step 6) or deleted upstream with the issue closed: if
-   its tree is clean, `git worktree remove` it; dirty → leave it, record it. Finish with
+   its tree is clean, `git worktree remove` it; dirty → leave it, record it. Ancestry counts as
+   merged only for a branch that was pushed (its remote branch exists, or it tracks a same-named
+   remote branch): a fresh never-pushed issue branch with no commits of its own is an ancestor of
+   `<DEFAULT_BRANCH>` too, so it is active and left while its issue is open. Finish with
    `git worktree prune`. Touch ONLY worktrees matching the `<WORKTREE_ROOT>/<issue#>` pattern —
    never human worktrees elsewhere.
 6. Prune local branches merged to `<DEFAULT_BRANCH>`: for every branch in
