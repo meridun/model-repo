@@ -401,8 +401,9 @@ the human throttle):
    outcome records after the issue's last human-review park. A tripped signal → `park` the
    issue, verify-before-write exactly as step 5's cap parks: re-read its live markers
    immediately before writing, and write nothing (record why) when it is already
-   `sdlc:needs-human`, is closed, is open with no `stage:*` marker, or carries `sdlc:wip` under
-   a different run-id. The park comment is one line,
+   `sdlc:needs-human`, is closed, is open with no `stage:*` marker, carries a newer outcome by
+   another run (step 5's newer-outcome rule), or carries `sdlc:wip` under a different run-id.
+   The park comment is one line,
    `sdlc-dispatch: progress stall — <signal>: <detail> (<run-ids>); parked for human review.`,
    with several tripped signals joined by `; ` before the closing phrase. Keep that closing
    phrase: it marks the human-review boundary, so after a human lifts the park the same
@@ -433,15 +434,25 @@ the human throttle):
    <issue> <run-id>-<lane> [--head <sha>] --doc-path <path>... --apply`). A check that cannot
    run here is `unavailable` and parks nothing; record it for the digest. A still-locked issue
    is self-heal's domain: every check skips. Any check `fail` → `park` the issue,
-   verify-before-write: re-read its live markers and owner immediately before writing, and write
-   nothing (record why) when it is closed, is already `sdlc:needs-human`, or carries `sdlc:wip`
-   under a different run-id. Unlike the cap and progress parks, a stage-less issue is **not**
+   verify-before-write: re-read its live markers, owner and trusted thread immediately before
+   writing, and write nothing (record why) when it is closed, is already `sdlc:needs-human`,
+   carries a newer outcome by another run (step 5's newer-outcome rule; gh-issue: `park skipped
+   — newer outcome by <run-id> since`), or carries `sdlc:wip` under a different run-id. Unlike
+   the cap and progress parks, a stage-less issue is **not**
    skipped: a failed ship check parks the shipped issue on purpose, so the human sees it before
    merging, and Step 0b leaves that park alone. The park comment is one line naming check names
    only — never paths, SHAs or output: `sdlc-dispatch: post-pass check failed — <checks> (worker
    <run-id>-<lane>); parked for human review.` The capture is then deleted (kept while the issue
    is still locked, so a resumed worker can still be checked). A binding with no `post-check`
    op runs the five checks by hand with the same park rule.
+
+   **IDLE results.** An IDLE worker held no issue, so only *main-checkout* applies. For each
+   IDLE result, run the `post-check` op's IDLE form with the worker's run-id (gh-issue: `sdlc
+   post-check --idle <run-id>-<lane>`): it compares the main checkout with the step-3 capture,
+   then deletes that capture, and reads or writes nothing on the tracker. A `warn` and its
+   changed entries go to the digest like a non-IDLE main-checkout warn; a missing capture is
+   `unavailable` and deletes nothing. A binding with no `post-check` op compares by hand and
+   deletes the capture itself.
 
    **Held finding.** A result whose `held_finding` field is set (README WORK, *Discoveries*)
    carries a security-sensitive finding's detail. Write it to the private sink (`held-finding
@@ -474,9 +485,19 @@ the human throttle):
    before writing, and write nothing (record the reason) when the issue is already
    `sdlc:needs-human` (the worker PARKed, or another run parked it), is closed, is open with no
    `stage:*` marker (ship's terminal ADVANCE, whose merge gate the step-4 post-pass ship check
-   guards, so cap parks leave it alone; record `ship ADVANCE — not parked`), or carries `sdlc:wip` under a
-   different run-id (another worker — this run's next lane or another run — claimed it after
-   ours emitted; that pass is judged on its own — record `claimed by <run-id> — not parked`).
+   guards, so cap parks leave it alone; record `ship ADVANCE — not parked`), carries a **newer
+   outcome by another run** (below), or carries `sdlc:wip` under a different run-id (another
+   worker — this run's next lane or another run — claimed it after ours emitted; that pass is
+   judged on its own — record `claimed by <run-id> — not parked`).
+
+   **Newer-outcome rule.** Read the trusted thread (`read`; gh-issue: `sdlc thread <issue>`).
+   The judged pass's reference record is its own newest trusted outcome record (`sdlc:emit
+   <run-id>-<lane> …`), or, when it emitted none, its own newest trusted, non-superseded claim.
+   A trusted outcome record by a **different** run-id that comes after that reference means the
+   issue has moved on since the judged pass (an overlapping run claimed and settled it): write
+   nothing and record `outcome by <run-id> since — not parked`. An outcome that predates the
+   judged pass's claim never causes this skip, and with no reference record there is nothing to
+   compare (the other checks still apply).
    A park skipped because the issue is already `sdlc:needs-human` does not skip the `release`
    below: if the issue still carries `sdlc:wip` and its live owner is this cycle's stopped or
    over-cap worker, release it anyway — that worker is finished and the lock is ours.
@@ -554,8 +575,10 @@ Finish with:
   note any worker whose block was missing/malformed and required prose fallback, any self-heal
   resumes/parks, and any progress-check park, skip or `unavailable`).
 - Post-pass checks (per-lane step 4): `post-checks: <n> run, <f> failed (parked #a, …; skipped
-  #b — <reason>), warns: <list>`, with each main-checkout changed entry listed under it, and any
-  `unavailable` check by issue and name.
+  #b — <reason>), warns: <list>` (a reason such as `newer outcome by <run-id> since`), with each
+  main-checkout changed entry listed under it, and any `unavailable` check by issue and name.
+  IDLE results: `idle post-checks: <n> run, warns: <run-id>, …` (captures deleted), with any
+  `unavailable` by run-id.
 - Held findings: `held findings: <n> held at <path>, …` or `held findings: none` — the path
   only, never the detail.
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
@@ -576,7 +599,7 @@ Finish with:
   `cap trip: <lane> #<issue> pass tokens <n>k > <cap>k` or `cap trip: <lane> #<issue> pass
   duration <m> min > <cap> min (stopped)`, each with what happened (`parked`, `park skipped —
   already parked` or `closed`, `ship ADVANCE — not parked`, `claimed by <run-id> — not
-  parked`, `unverified issue — not parked`, `no claim found`, `IDLE — nothing parked`); the
+  parked`, `outcome by <run-id> since — not parked`, `unverified issue — not parked`, `no claim found`, `IDLE — nothing parked`); the
   cycle cap as
   `cycle cap: <sum>k >= <cap>k — not run: <lanes>`, naming any resume it skipped. Also list
   each worker that completed past the duration ceiling without being stopped (lane, minutes).

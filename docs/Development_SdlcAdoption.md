@@ -452,6 +452,18 @@ the lane prompts; a worker that sets neither new field keeps working. The `ado-f
 `ado-pbi` bindings do not support the ops, so a fork using one runs the five checks by hand
 with the same park rule.
 
+**Post-pass check hardening (#91).** A change a fork must act on. Audit's ADVANCE now passes the
+SHA it reviewed to `emit` (gh-issue: `--audited-sha <full SHA>`), and `emit` records that SHA as
+`sdlc:head` instead of reading the branch head at emit time. It refuses, writing nothing, when the
+flag is missing, when the remote branch head differs from it, or when the head cannot be read, so
+a worker still on the old audit text is refused and its claim stays live. A post-check or cap park
+is skipped, with the reason `newer outcome by <run-id> since`, when another run recorded a trusted
+outcome after the judged pass's own outcome (or its claim, when it emitted none). The dispatcher
+also calls the IDLE form (gh-issue: `sdlc post-check --idle <run-id>`) for every IDLE result,
+which compares the main checkout and deletes that run's status capture. A fork on the `gh-issue`
+binding re-copies the binding, the core prompts and the lane prompts; the `ado-feature` and
+`ado-pbi` bindings apply the same rules by hand.
+
 **Instance-layer profile (#86).** Non-breaking. The profile may now live at `.sdlc/PROFILE.md`
 outside the copied tree; when that file exists it takes precedence, and `sdlc/PROFILE.md` ships as
 a blank template. An existing filled `sdlc/PROFILE.md` keeps working unchanged: with no
