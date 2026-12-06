@@ -6399,9 +6399,10 @@ describe('post-pass checks and held findings (#89)', () => {
       assert.equal(findRunOutcome(trusted([emitC('other', 1)]), RUN), null);
     });
     it("reads ship's terminal ADVANCE as to null", () => {
-      const r = findRunOutcome(trusted([claimC(RUN, 0), emitC(RUN, 1, 'ADVANCE')]), RUN);
-      assert.equal(r.outcome, 'ADVANCE');
-      assert.equal(r.to, null);
+      assert.deepEqual(
+        findRunOutcome(trusted([claimC(RUN, 0), emitC(RUN, 1, 'ADVANCE')]), RUN),
+        { outcome: 'ADVANCE', to: null, createdAt: at(1), index: 1 },
+      );
     });
   });
 
