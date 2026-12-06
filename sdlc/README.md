@@ -294,8 +294,8 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
      `filed` | `noted` | `existing` | `overflow` | `unfiled` (`unfiled`: no `discover` op in this
      binding). Absent or empty means no discoveries and is a no-op for the dispatcher; the field
      never changes how `outcome` or `next_stage` is read.
-   - `head` *(optional)*: the 7 to 40 hex SHA of the issue branch head this pass pushed (build
-     and ship set it whenever they push). The dispatcher's post-pass check compares it with the
+   - `head` *(optional)*: the 7 to 40 hex SHA of the issue branch head this pass pushed (build,
+     verify and ship set it whenever they push). The dispatcher's post-pass check compares it with the
      remote (`dispatch.md` per-lane step 4). Absent means no push to check.
    - `held_finding` *(optional)*: the detail of a held security-sensitive finding, set only on
      the PARK that holds one (WORK, *Discoveries*). Only the dispatcher reads it: it writes the

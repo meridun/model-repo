@@ -179,6 +179,9 @@ the point). Never spawn or delegate it. Skip this when `<VERIFY_STANCE>` is unbo
 One-line result (a return value to the dispatcher, **not** a shell command — no redirects,
 no `→` in a shell; EMIT only via `sdlc emit`, per the core loop):
 `VERIFY: <#issue> → ADVANCE(audit)|BOUNCE(build)|PARK — <reason>`.
+When this pass pushed the issue branch (a clean merge or added specs), set `head` in the JSON
+result block to the pushed SHA (`git rev-parse HEAD` after the push); the dispatcher checks it
+against the remote.
 
 ---
 

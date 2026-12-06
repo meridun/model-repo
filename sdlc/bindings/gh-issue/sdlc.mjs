@@ -51,7 +51,8 @@
  *   sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
  *                                     the five post-pass checks on a worker's result (#89); --apply
  *                                     parks on a fail, verify-before-write, and deletes the capture
- *   sdlc held-finding <issue> <run-id>  private sink: stdin → .git/sdlc-held/<file>; prints the path only
+ *   sdlc held-finding <issue> <run-id> [--file <path>]
+ *                                     private sink: --file (else stdin) → .git/sdlc-held/<file>; prints the path only
  *   sdlc git-maint [--apply]         fetch --prune (always), ff default branch, prune ancestry/squash-merged
  *                                     branches, PR state (dry run unless --apply)
  *   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json
@@ -4258,28 +4259,63 @@ function cmdPostCheck(args, { gh, git, log, files }) {
 }
 
 /**
- * `sdlc held-finding <issue> <run-id>` (#89): the private sink for a worker's
- * held security-sensitive finding. Reads the detail from stdin, writes it
- * verbatim to `<main>/.git/sdlc-held/<utc>-<issue>-<run-id>.md` (exclusive
- * create, mode 0o600 — best-effort on Windows) and prints only the path. No
- * `gh` call, no git write: the detail never reaches the tracker or stdout.
+ * `sdlc held-finding <issue> <run-id> [--file <path>]` (#89): the private sink
+ * for a worker's held security-sensitive finding. Reads the detail from the
+ * `--file` path (the dispatcher's form: the text never passes through a shell
+ * string) or else from stdin (manual use), writes it verbatim to
+ * `<main>/.git/sdlc-held/<utc>-<issue>-<run-id>.md` (directory mode 0o700,
+ * exclusive create, file mode 0o600 — both best-effort on Windows) and prints
+ * only the path. No `gh` call, no git write: the detail never reaches the
+ * tracker or stdout. The `--file` source is read, never modified or deleted.
  */
 function cmdHeldFinding(args, { git, log, files, readStdin, now }) {
-  if (args.length !== 2) {
-    throw new SdlcError('held-finding requires an issue and a run-id: sdlc held-finding <issue> <run-id> (detail on stdin)');
+  const usage = 'held-finding requires an issue and a run-id: sdlc held-finding <issue> <run-id> [--file <path>] (detail in the file, else on stdin)';
+  const positional = [];
+  let source = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    let value;
+    if (a === '--file') {
+      if (i + 1 >= args.length) throw new SdlcError('held-finding: --file needs a path');
+      value = String(args[++i]);
+    } else if (a.startsWith('--file=')) {
+      value = a.slice('--file='.length);
+    } else if (a.startsWith('-')) {
+      throw new SdlcError(`held-finding: unknown option ${oneLine(a)}`);
+    } else {
+      positional.push(a);
+      continue;
+    }
+    if (source !== null) throw new SdlcError('held-finding: --file given more than once');
+    if (value === '' || /[\x00-\x1f\x7f]/.test(value)) {
+      throw new SdlcError('held-finding: --file needs a non-empty path with no control characters');
+    }
+    source = value;
   }
-  const issue = String(args[0]).replace(/^#/, '');
-  const runId = args[1];
+  if (positional.length !== 2) throw new SdlcError(usage);
+  const issue = positional[0].replace(/^#/, '');
+  const runId = positional[1];
   requirePathParts(issue, runId, 'held-finding');
   const mainRoot = requireMainRoot(git, 'held-finding');
-  const detail = String(readStdin() ?? '');
+  let detail;
+  if (source !== null) {
+    try {
+      detail = String(files.readFileSync(source, 'utf8') ?? '');
+    } catch (err) {
+      throw new SdlcError(`held-finding refused: cannot read --file (${oneLine(String(err?.code ?? err?.message ?? err))}); nothing written`, {
+        next: "write the worker's held_finding text to that file with a file-write tool, then rerun.",
+      });
+    }
+  } else {
+    detail = String(readStdin() ?? '');
+  }
   if (detail.trim() === '') {
-    throw new SdlcError('held-finding refused: no detail on stdin; nothing written', {
-      next: "pipe the worker's held_finding text to this command.",
+    throw new SdlcError(`held-finding refused: no detail ${source !== null ? 'in --file' : 'on stdin'}; nothing written`, {
+      next: "write the worker's held_finding text to a scratch file and pass it with --file.",
     });
   }
   const file = heldFindingPath(mainRoot, issue, runId, now());
-  files.mkdirSync(path.dirname(file), { recursive: true });
+  files.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
   try {
     files.writeFileSync(file, detail, { flag: 'wx', mode: 0o600 });
   } catch (err) {
@@ -5367,7 +5403,9 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc post-check <lane> <issue> <run-id> [--head <sha>] [--audited-sha <sha>] [--doc-path <p>]... [--apply]
                                     the five post-pass checks on a worker's result; --apply parks on a fail
                                     (verify-before-write) and deletes the capture
-  sdlc held-finding <issue> <run-id>  write a held finding's detail (stdin) to .git/${HELD_FINDING_DIR}/; prints the path only
+  sdlc held-finding <issue> <run-id> [--file <path>]
+                                    write a held finding's detail (from --file, else stdin) to .git/${HELD_FINDING_DIR}/;
+                                    prints the path only
   sdlc git-maint [--apply]          fetch --prune (always), ff ${DEFAULT_BRANCH}, prune ancestry/squash-merged branches, PR state (dry run unless --apply)
   sdlc node-modules [--apply]       sync the main checkout's shared node_modules to package-lock.json (drift-gated)
   sdlc worktree-sweep [--apply]     remove clean issue-scoped worktrees whose branch is gone/merged or issue closed

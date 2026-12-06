@@ -6566,7 +6566,7 @@ describe('post-pass checks and held findings (#89)', () => {
     return {
       store,
       ops,
-      mkdirSync: (p) => ops.push(['mkdir', p]),
+      mkdirSync: (p, opts) => ops.push(['mkdir', p, opts]),
       writeFileSync: (p, data, opts) => {
         ops.push(['write', p, opts]);
         if (opts?.flag === 'wx' && store.has(p)) {
@@ -6864,6 +6864,71 @@ describe('post-pass checks and held findings (#89)', () => {
         }));
         assert.equal(files.ops.filter((o) => o[0] === 'write').length, 0);
       }
+    });
+    it('creates the held directory with mode 0o700', () => {
+      const files = fakeFiles();
+      runSdlc(['held-finding', N, RUN], {
+        gh: fakeExec(), git: fakeGit(), files, readStdin: () => DETAIL, now: NOW, log: () => {},
+      });
+      assert.deepEqual(files.ops.find((o) => o[0] === 'mkdir'),
+        ['mkdir', path.dirname(FILE), { recursive: true, mode: 0o700 }]);
+    });
+    describe('--file input (no shell string carries the detail)', () => {
+      const SCRATCH = path.join(path.parse(ROOT).root, 'scratch', 'held.txt');
+      const RAW = "SECRET-DETAIL with 'quotes' $(cmd) `tick` → arrow > redirect\nline two\n";
+      const noStdin = () => { throw new Error('stdin must not be read with --file'); };
+      it('reads the file verbatim, never stdin; prints only the path; no gh call, git reads only', () => {
+        const gh = fakeExec();
+        const git = fakeGit();
+        const files = fakeFiles({ [SCRATCH]: RAW });
+        const logs = [];
+        runSdlc(['held-finding', N, RUN, '--file', SCRATCH], {
+          gh, git, files, readStdin: noStdin, now: NOW, log: (m) => logs.push(m),
+        });
+        assert.equal(files.store.get(FILE), RAW);
+        assert.deepEqual(files.ops.find((o) => o[0] === 'write')[2], { flag: 'wx', mode: 0o600 });
+        assert.deepEqual(logs, [`held-finding: #89 held at ${FILE}`]);
+        assert.ok(!logs.join('\n').includes('SECRET-DETAIL'));
+        assert.deepEqual(gh.calls, []);
+        assert.ok(git.calls.every((c) => c[0] === 'rev-parse'), JSON.stringify(git.calls));
+      });
+      it('also accepts the --file=<path> form', () => {
+        const files = fakeFiles({ [SCRATCH]: RAW });
+        runSdlc(['held-finding', N, RUN, `--file=${SCRATCH}`], {
+          gh: fakeExec(), git: fakeGit(), files, readStdin: noStdin, now: NOW, log: () => {},
+        });
+        assert.equal(files.store.get(FILE), RAW);
+      });
+      it('refuses a missing, empty or unreadable file, writing nothing', () => {
+        for (const initial of [{}, { [SCRATCH]: ' \n ' }]) {
+          const files = fakeFiles(initial);
+          throwsSdlc(() => runSdlc(['held-finding', N, RUN, '--file', SCRATCH], {
+            gh: fakeExec(), git: fakeGit(), files, readStdin: noStdin, now: NOW, log: () => {},
+          }));
+          assert.equal(files.ops.filter((o) => o[0] === 'write').length, 0);
+        }
+      });
+      it('refuses a bad --file value or an unknown flag before any call', () => {
+        for (const argv of [
+          [N, RUN, '--file'],
+          [N, RUN, '--file', ''],
+          [N, RUN, '--file='],
+          [N, RUN, '--file', 'a\nb'],
+          [N, RUN, '--file', SCRATCH, '--file', SCRATCH],
+          [N, RUN, '--bogus'],
+          [N, RUN, SCRATCH],
+        ]) {
+          const gh = fakeExec();
+          const git = fakeGit();
+          const files = fakeFiles({ [SCRATCH]: RAW });
+          throwsSdlc(() => runSdlc(['held-finding', ...argv], {
+            gh, git, files, readStdin: noStdin, now: NOW, log: () => {},
+          }));
+          assert.deepEqual(gh.calls, [], JSON.stringify(argv));
+          assert.deepEqual(git.calls, [], JSON.stringify(argv));
+          assert.equal(files.ops.length, 0, JSON.stringify(argv));
+        }
+      });
     });
   });
 });
