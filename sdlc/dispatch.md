@@ -65,6 +65,8 @@ them and restates nothing.
 2. Change human-set state: it never removes `sdlc:needs-human`, never adds or removes
    `sdlc:hold`, and never edits any other marker a human set (Step 0, wip gate). The one
    exception is adding `sdlc:needs-human` through `park` where this prompt directs a park.
+   Filing a new issue on `sdlc:hold` through `garden` (Step 0c) sets no human state on an
+   existing issue, so it is not a hold edit.
 3. Vouch for an issue, or run the `vouch` op (Step 0, *Author trust gates eligibility too*).
 4. Stash, force-checkout, discard or overwrite uncommitted files in the main tree or any
    worktree (Step 0a).
@@ -74,7 +76,8 @@ them and restates nothing.
    plan is the human's call (`README.md`, *The pipeline*); this line is the rule's whole text.
 7. Merge a pull request. The merge is the human's gate (`README.md`, *The pipeline*).
 8. File an issue. Workers file discoveries only through the binding's `discover`, and they
-   arrive held (`README.md`, WORK *Discoveries*).
+   arrive held (`README.md`, WORK *Discoveries*). The one exception is the binding's `garden`
+   op in Step 0c, whose issues likewise arrive held.
 9. Ask a question or wait for an answer (*Unattended runs*, below).
 10. Retry a refused command another way (*Refused commands*, below).
 
@@ -359,6 +362,21 @@ issue where the count ≠ 1:
 - This is a **hand-edit backstop**: a deterministic core's transition validation never creates a
   zero/dual-stage state, but markers edited by hand or by tooling outside it still can — so the
   check stays.
+
+### Step 0c — Gardening generator (optional)
+
+Runs only when the profile binds `<GARDEN_FINDINGS>` **and** the binding has a `garden` op.
+Otherwise skip this step entirely, run nothing in its place, and record `garden: off` for the
+digest. Bound: run `garden` applied with the key's path (gh-issue: `sdlc garden --findings
+<GARDEN_FINDINGS> --apply`). It files each new finding in the detector's file as a
+`stage:intake` issue on `sdlc:hold` with the binding's gardening marker, in one write, and files
+nothing while the open gardening issues are at the binding's cap. It re-reads before each write,
+skips a finding already filed (open or closed) or judged a duplicate, and makes no other write.
+A missing findings file or an empty one files nothing. Record the op's summary line for the
+digest. A refusal is recorded, never worked around, and never fails the cycle. The filed issues
+sit on `sdlc:hold` like discoveries; releasing one is the human's call, never yours, and this step
+never removes a hold or opens a branch or pull request. A detector must never put a
+security-sensitive finding in that file: the filed text is tracker text, and the op cannot tell.
 
 ### Per-lane dispatch
 
@@ -660,6 +678,8 @@ Finish with:
   report, not a verified fact; the origin's discovery record comment is authoritative). Each
   filed one sits on `sdlc:hold` until a human removes the hold; the holds line below is
   unchanged.
+- Gardening generator (Step 0c): `garden: off`, or `garden: <the op's summary line>`, or
+  `garden: refused — <reason>`.
 - Queue depths after the cycle, parked items and holds by issue id — with the binding's core
   (gh-issue: `sdlc digest`), depths, parked/hold lists, and the **arrivals/departures delta vs
   the last cycle** come from one fresh snapshot.

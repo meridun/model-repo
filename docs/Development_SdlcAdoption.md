@@ -123,6 +123,7 @@ does):
 | `VERIFY_STANCE` | *(verify)* an extra review stance or checklist the lane applies **inline**, never spawned or delegated; leave unbound to skip that clause | `the verifier role's checklist in .claude/agents/verifier.md` |
 | `AUDIT_STANCE` | *(audit)* an extra review stance or checklist the lane applies **inline**, adversarially, never spawned or delegated; leave unbound to skip that clause | `OWASP ASVS L1 checklist in docs/Security.md` |
 | `TELEMETRY_ENV` | *(dispatch)* where the dispatcher's launch environment enables Claude Code telemetry, plus the static resource tag; never the secret itself. Unbound → no telemetry and the digest says `telemetry: off`. Content stays redacted (§ 8a) | `scheduled task environment: CLAUDE_CODE_ENABLE_TELEMETRY=1, OTLP exporters, OTEL_RESOURCE_ATTRIBUTES=sdlc.project=acme` |
+| `GARDEN_FINDINGS` | *(dispatch Step 0c)* path, relative to the repo root, of a drift detector's findings file (the `discover` schema). Bound → the `garden` op files each new finding as a `stage:intake` issue on the hold marker with a gardening marker, at most 3 open at once; a human removes the hold to release each. Unbound → the step is skipped and the digest says `garden: off`. You supply the detector; none ships | `.sdlc/garden-findings.json` |
 
 `INVARIANTS` is the one that most repays effort — it is the shared acceptance criterion build
 implements to, verify exercises, and audit reviews for. Be specific and concrete.
@@ -526,6 +527,21 @@ several conforming branches (it used to pass if the reported head matched any on
 the reported head equals only the design branch's head; zero branches stays `unavailable`. A fork
 re-copies the five lane prompts, `BINDING.md` and `sdlc.mjs`; the `ado-feature` and `ado-pbi`
 bindings apply the same rule by hand. `emit` is unchanged.
+
+**Gardening generator (#32).** Non-breaking: with the new optional key `GARDEN_FINDINGS` unbound,
+a dispatch cycle is unchanged and the digest gains only `garden: off`. The dispatcher gained an
+optional Step 0c and the binding contract an optional dispatcher op, `garden`, which files a
+drift detector's findings as `stage:intake` issues on `sdlc:hold`, never a branch or a pull
+request. To turn it on: create the `sdlc:garden` label (`labels.md`), bind `GARDEN_FINDINGS` to
+the path of a findings file (the `discover` schema), and supply a detector that writes it; none
+ships. The `gh-issue` core implements the op as `sdlc garden --findings <path> [--apply]`, capped
+at 3 open `sdlc:garden` issues in total (the `GARDEN_CAP` constant at the top of `sdlc.mjs`).
+Each filed issue waits on the hold until a human removes it, exactly like a discovery. A detector
+must never write a security-sensitive finding to the file, because the filed text is tracker
+text. Retiring lint-ratchet entries is a possible detector for forks that bind
+`LINT_RATCHET_CMD`; none ships. The `ado-feature` and `ado-pbi` bindings have no `garden` op, so
+Step 0c is skipped there. A fork re-copies `dispatch.md`, `README.md`, the template `PROFILE.md`,
+`bindings/README.md`, its binding and, on `gh-issue`, `sdlc.mjs` and `labels.md`.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds

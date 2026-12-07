@@ -86,6 +86,7 @@ queries PBIs).
 | `pr-open` | in the single repo, linked to the PBI |
 | `stage-repair` | add the `stage:intake` tag via the core; as `ado-feature`, and also refuses a PBI tagged `sdlc:shipped` (shipped, awaiting merge) |
 | `discover` | none — not supported, as `ado-feature`; the worker lists discoveries in its emit body only |
+| `garden` | none — not supported, as `ado-feature`; dispatch Step 0c is skipped (`garden: off`) |
 | `progress` | none — not supported, as `ado-feature`; the dispatcher's progress check is skipped |
 | everything else | as `ado-feature` |
 

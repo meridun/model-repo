@@ -89,7 +89,10 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
   carried state. There is no dispatcher singleton: overlapping dispatch runs — same machine or
   different machines — deconflict via per-issue claims, a per-machine maintenance lock, and
   idempotent tracker writes. The dispatcher's own prompt is [`dispatch.md`](dispatch.md) — the
-  canonical copy; the scheduled task is a thin pointer to it.
+  canonical copy; the scheduled task is a thin pointer to it. Where the profile binds
+  `<GARDEN_FINDINGS>`, the dispatcher's optional Step 0c also files a drift detector's findings
+  as capped `stage:intake` issues on `sdlc:hold` through the binding's `garden` op; they enter
+  the normal lanes once a human removes the hold, and there is no gardening lane.
 - **Focused (manual, on request):** [`focus.md`](focus.md) runs one normal dispatch cycle with
   lane eligibility filtered to a single issue, so the dispatcher's serial-rerun-after-ADVANCE rule
   carries that issue lane by lane until a PARK, BOUNCE, CONTINUE, or human gate (`stage:queued`,
