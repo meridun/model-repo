@@ -9,3 +9,5 @@ One line per decision, linking the issue that holds the debate.
 - Issue branch: every reader takes the one remote `<type>/<N>-<slug>` branch (design docs
   branch excluded; zero or several is unreadable); build recuts an adopted off-pattern branch,
   and the no-branch fallback runs on a verify-cut `test/<N>-<slug>` host branch: #100
+- Doc-drift gardening: a scheduled generator files capped (3 open), held `stage:intake` items;
+  no new lane; doc drift only in this repo, ratchet retirement left to adopters: #32
