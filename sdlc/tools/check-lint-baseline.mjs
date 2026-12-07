@@ -31,8 +31,16 @@
  *   node sdlc/tools/check-lint-baseline.mjs --update     # re-baseline after a burn-down
  *   node sdlc/tools/check-lint-baseline.mjs --baseline <path>   # non-default baseline file
  *
+ * The lint root is always the repository this script lives in (`REPO_ROOT`),
+ * from any working directory, so a run from a subdirectory never passes on a
+ * narrower scope. A relative `--baseline` resolves against the working
+ * directory. Adopters should keep the baseline in their instance layer, e.g.
+ * `--baseline .sdlc/lint-baseline.json`, because a re-sync of the copied
+ * `sdlc/` tree can overwrite the default `sdlc/tools/lint-baseline.json`.
+ *
  * Exit codes: 0 within baseline · 1 growth detected · 2 the check could not run:
- * ESLint failed to load or run, or the baseline is unreadable or malformed (not
+ * ESLint failed to load or run, the baseline is missing (check mode), unreadable
+ * or malformed, or the arguments are bad, e.g. `--baseline` with no value (not
  * a baseline verdict).
  */
 
@@ -41,7 +49,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import { createRequire } from 'module';
-import { fileURLToPath } from 'url';
+import { fileURLToPath, pathToFileURL } from 'url';
 
 /** Repo root, resolved from this script's location (sdlc/tools/ → ../..). */
 export const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -64,13 +72,9 @@ export const FATAL_KEY = '(parse-error)';
 export async function loadESLint(cwd = REPO_ROOT) {
   const require = createRequire(path.join(cwd, 'package.json'));
   const resolved = require.resolve('eslint');
-  const mod = await import(pathToFileUrl(resolved));
+  // pathToFileURL percent-encodes `#`, `%` and the rest, so any repo path loads.
+  const mod = await import(pathToFileURL(resolved).href);
   return mod.ESLint ?? mod.default?.ESLint;
-}
-
-function pathToFileUrl(p) {
-  // Windows absolute paths need the file:// scheme for dynamic import().
-  return new URL(`file://${p.startsWith('/') ? '' : '/'}${p.replace(/\\/g, '/')}`).href;
 }
 
 /**
@@ -154,13 +158,13 @@ export function readBaseline(file = BASELINE_PATH) {
   try {
     text = fs.readFileSync(file, 'utf8');
   } catch (err) {
-    throw new Error(`cannot read baseline ${file}: ${firstLine(err?.message)}`);
+    throw new Error(`cannot read baseline ${maskControls(file)}: ${firstLine(err?.message)}`);
   }
   let parsed;
   try {
     parsed = JSON.parse(text);
   } catch (err) {
-    throw new Error(`baseline ${file} is not valid JSON: ${firstLine(err?.message)}`);
+    throw new Error(`baseline ${maskControls(file)} is not valid JSON: ${firstLine(err?.message)}`);
   }
   const valid =
     parsed !== null &&
@@ -168,7 +172,7 @@ export function readBaseline(file = BASELINE_PATH) {
     !Array.isArray(parsed) &&
     Object.values(parsed).every((v) => Number.isInteger(v) && v >= 0);
   if (!valid) {
-    throw new Error(`baseline ${file} must be a JSON object of rule id to non-negative integer count`);
+    throw new Error(`baseline ${maskControls(file)} must be a JSON object of rule id to non-negative integer count`);
   }
   return parsed;
 }
@@ -224,17 +228,54 @@ export function createDetailFile(prefix = path.join(os.tmpdir(), 'lint-baseline-
 /**
  * Lines + exit code for "the baseline file is unreadable or malformed" (exit 2).
  * Pure; only the first line of `err.message` is shown, never a stack.
+ * Control characters are masked on both lines.
  * @param {Error} err
  * @param {string} file - the baseline path
+ * @param {string} [updateHint] - the command that re-baselines
  * @returns {{code:number, lines:string[]}}
  */
-export function reportBaselineFailure(err, file) {
+export function reportBaselineFailure(err, file, updateHint = DEFAULT_UPDATE_HINT) {
   return {
     code: 2,
     lines: [
-      `lint-baseline: could not read baseline — ${firstLine(err?.message)}`,
+      `lint-baseline: could not read baseline — ${maskControls(firstLine(err?.message))}`,
       `lint-baseline: next: fix or regenerate ${maskControls(file)} (from a clean, installed checkout: ` +
-        `${DEFAULT_UPDATE_HINT}; burn-down rules apply) and re-run; this is not a baseline verdict.`,
+        `${updateHint}; burn-down rules apply) and re-run; this is not a baseline verdict.`,
+    ],
+  };
+}
+
+/**
+ * Lines + exit code for "the baseline file does not exist" in check mode
+ * (exit 2) — kept distinct from a new-errors FAIL. Pure.
+ * @param {string} file - the baseline path
+ * @param {string} [updateHint] - the command that seeds the baseline
+ * @returns {{code:number, lines:string[]}}
+ */
+export function reportMissingBaseline(file, updateHint = DEFAULT_UPDATE_HINT) {
+  return {
+    code: 2,
+    lines: [
+      `lint-baseline: baseline not found — ${maskControls(file)}`,
+      `lint-baseline: next: seed it from a clean, installed checkout with ${updateHint} and commit it; ` +
+        'this is not a baseline verdict.',
+    ],
+  };
+}
+
+/**
+ * Lines + exit code for "the arguments could not be parsed" (exit 2). Pure;
+ * only the masked first line of `err.message` is shown, never a stack.
+ * @param {Error} err
+ * @returns {{code:number, lines:string[]}}
+ */
+export function reportUsageFailure(err) {
+  return {
+    code: 2,
+    lines: [
+      `lint-baseline: bad arguments — ${maskControls(firstLine(err?.message))}`,
+      'lint-baseline: next: re-run with the supported arguments: `--update`, `--baseline <path>`; ' +
+        'this is not a baseline verdict.',
     ],
   };
 }
@@ -340,34 +381,62 @@ export function checkAndReport(
   }
 }
 
-/** Parse argv: `--update`, `--baseline <path>`. */
+/**
+ * Parse argv: `--update`, `--baseline <path>`. Throws when `--baseline` is the
+ * last argument or is followed by another `--` flag (no value).
+ */
 export function parseArgs(argv) {
   const out = { update: false, baseline: BASELINE_PATH };
   for (let i = 0; i < argv.length; i++) {
     if (argv[i] === '--update') out.update = true;
-    else if (argv[i] === '--baseline' && argv[i + 1]) out.baseline = path.resolve(argv[++i]);
+    else if (argv[i] === '--baseline') {
+      const value = argv[i + 1];
+      if (!value || value.startsWith('--')) throw new Error('--baseline needs a path');
+      out.baseline = path.resolve(value);
+      i++;
+    }
   }
   return out;
 }
 
 /** CLI entry: check (default) or re-baseline (--update). */
 async function main() {
-  const { update, baseline: baselineFile } = parseArgs(process.argv.slice(2));
-  // Check mode reads the baseline first, so a bad baseline fails fast with a
-  // structured exit 2 (no stack, no ESLint needed). --update never reads it.
+  let update;
+  let baselineFile;
+  try {
+    ({ update, baseline: baselineFile } = parseArgs(process.argv.slice(2)));
+  } catch (err) {
+    const { code, lines } = reportUsageFailure(err);
+    for (const line of lines) console.error(line);
+    process.exit(code);
+  }
+  // A non-default baseline is named in every re-baseline hint, so following
+  // the hint never writes the default file instead.
+  const updateHint =
+    baselineFile === BASELINE_PATH ? DEFAULT_UPDATE_HINT : `${DEFAULT_UPDATE_HINT} --baseline ${maskControls(baselineFile)}`;
+  // Check mode reads the baseline first, so a missing or bad baseline fails
+  // fast with a structured exit 2 (no stack, no ESLint needed). --update never
+  // reads it, and creates it when missing.
   let baseline = null;
   if (!update) {
+    if (!fs.existsSync(baselineFile)) {
+      const { code, lines } = reportMissingBaseline(baselineFile, updateHint);
+      for (const line of lines) console.error(line);
+      process.exit(code);
+    }
     try {
       baseline = readBaseline(baselineFile);
     } catch (err) {
-      const { code, lines } = reportBaselineFailure(err, baselineFile);
+      const { code, lines } = reportBaselineFailure(err, baselineFile, updateHint);
       for (const line of lines) console.error(line);
       process.exit(code);
     }
   }
   let counts;
   try {
-    counts = aggregateCounts(await lintRepo(process.cwd()));
+    // Always the tree this script lives in, whatever the working directory,
+    // so a run from a subdirectory never passes on a narrower scope.
+    counts = aggregateCounts(await lintRepo(REPO_ROOT));
   } catch (err) {
     const { code, lines } = reportLoadFailure(err);
     for (const line of lines) console.error(line);
@@ -384,6 +453,7 @@ async function main() {
 
   const { code, lines } = checkAndReport(counts, baseline, {
     detailFile: () => createDetailFile(),
+    updateHint,
   });
   for (const line of lines) (code ? console.error : console.log)(line);
   // A CI gate has to fail the process; a throw would print a stack instead of

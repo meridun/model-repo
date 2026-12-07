@@ -27,6 +27,9 @@ import {
   checkAndReport,
   createDetailFile,
   reportBaselineFailure,
+  reportMissingBaseline,
+  reportUsageFailure,
+  loadESLint,
 } from '../sdlc/tools/check-lint-baseline.mjs';
 import { spawnSync } from 'child_process';
 import { fileURLToPath } from 'url';
@@ -432,6 +435,148 @@ describe('check-lint-baseline: exclusive detail file + malformed baseline (#43)'
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * A temp repo at `<parentDir>/<name>` holding a copy of the script under
+ * `sdlc/tools/`, a stub ESLint package, and an empty `sub/` directory. The stub
+ * reports one `stub/at-root` error only when linting a directory that has
+ * `sdlc/tools/` (the repository root), and nothing from anywhere narrower.
+ */
+function makeStubRepo(parentDir, name) {
+  const root = path.join(parentDir, name);
+  const tools = path.join(root, 'sdlc', 'tools');
+  fs.mkdirSync(tools, { recursive: true });
+  fs.copyFileSync(SCRIPT, path.join(tools, 'check-lint-baseline.mjs'));
+  const eslintDir = path.join(root, 'node_modules', 'eslint');
+  fs.mkdirSync(eslintDir, { recursive: true });
+  fs.writeFileSync(
+    path.join(eslintDir, 'package.json'),
+    JSON.stringify({ name: 'eslint', version: '0.0.0-stub', type: 'module', main: 'index.js' }),
+  );
+  fs.writeFileSync(
+    path.join(eslintDir, 'index.js'),
+    [
+      "import fs from 'fs';",
+      "import path from 'path';",
+      'export class ESLint {',
+      '  constructor(opts) { this.cwd = opts.cwd; }',
+      '  async lintFiles() {',
+      "    return fs.existsSync(path.join(this.cwd, 'sdlc', 'tools'))",
+      "      ? [{ messages: [{ severity: 2, ruleId: 'stub/at-root' }] }]",
+      '      : [];',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  );
+  fs.mkdirSync(path.join(root, 'sub'));
+  return { root, script: path.join(tools, 'check-lint-baseline.mjs'), baseline: path.join(tools, 'lint-baseline.json') };
+}
+
+describe('check-lint-baseline: loader, root and arguments (#104)', () => {
+  const NEXT = 'lint-baseline: next: ';
+  const OK_LINE = 'lint-baseline: OK — 1 errors across 1 rules, within baseline.';
+
+  for (const name of ['hash#dir', 'pct%41dir']) {
+    it(`(x) loads a stub ESLint from a repository path containing ${name.includes('#') ? '#' : '%'} and runs`, async () => {
+      const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-url-'));
+      try {
+        const repo = makeStubRepo(parent, name);
+        fs.writeFileSync(repo.baseline, '{"stub/at-root":1}\n');
+        const res = spawnSync(process.execPath, [repo.script], { cwd: repo.root, encoding: 'utf8' });
+        assert.equal(res.status, 0, res.stderr);
+        assert.equal(res.stdout.trimEnd(), OK_LINE);
+        assert.equal(typeof (await loadESLint(repo.root)), 'function');
+      } finally {
+        fs.rmSync(parent, { recursive: true, force: true });
+      }
+    });
+  }
+
+  it('(y) a run from a subdirectory lints the repository root, same as a run from the root', () => {
+    const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-root-'));
+    try {
+      const repo = makeStubRepo(parent, 'repo');
+      fs.writeFileSync(repo.baseline, '{"stub/at-root":1}\n');
+      const fromRoot = spawnSync(process.execPath, [repo.script], { cwd: repo.root, encoding: 'utf8' });
+      const fromSub = spawnSync(process.execPath, [repo.script], { cwd: path.join(repo.root, 'sub'), encoding: 'utf8' });
+      assert.equal(fromRoot.status, 0, fromRoot.stderr);
+      assert.equal(fromSub.status, 0, fromSub.stderr);
+      assert.equal(fromSub.stdout, fromRoot.stdout);
+      assert.equal(fromSub.stdout.trimEnd(), OK_LINE);
+      assert.ok(!fromRoot.stdout.includes('--update') && !fromSub.stdout.includes('--update'), fromSub.stdout);
+    } finally {
+      fs.rmSync(parent, { recursive: true, force: true });
+    }
+  });
+
+  it('(z) a missing baseline exits 2 naming the file, distinct from the new-errors failure', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-missing-'));
+    try {
+      const absent = path.join(dir, 'absent.json');
+      const res = spawnSync(process.execPath, [SCRIPT, '--baseline', absent], { cwd: dir, encoding: 'utf8' });
+      assert.equal(res.status, 2, res.stderr);
+      const errLines = res.stderr.trimEnd().split(/\r?\n/);
+      assert.ok(errLines[0].startsWith('lint-baseline: baseline not found — '), res.stderr);
+      assert.ok(errLines[0].includes(absent), res.stderr);
+      assert.ok(errLines.at(-1).startsWith(NEXT), res.stderr);
+      assert.ok(errLines.at(-1).includes('--baseline'), res.stderr);
+      assert.ok(!res.stderr.includes('FAIL — new ESLint errors'), res.stderr);
+      assert.ok(!fs.existsSync(absent));
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(z) reportMissingBaseline masks control characters and keeps two lines', () => {
+    const { code, lines } = reportMissingBaseline('a\nb\rc.json');
+    assert.equal(code, 2);
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].includes('a?b?c.json'), lines[0]);
+    assert.ok(lines.every((l) => !/[\u0000-\u001f]/.test(l)));
+    assert.ok(lines[1].startsWith(NEXT));
+  });
+
+  it('(aa) a valueless --baseline exits 2 with its own message', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'lint-baseline-args-'));
+    try {
+      for (const args of [['--baseline'], ['--baseline', '--update']]) {
+        const res = spawnSync(process.execPath, [SCRIPT, ...args], { cwd: dir, encoding: 'utf8' });
+        assert.equal(res.status, 2, `${args.join(' ')}: ${res.stderr}`);
+        const errLines = res.stderr.trimEnd().split(/\r?\n/);
+        assert.equal(errLines[0], 'lint-baseline: bad arguments — --baseline needs a path', res.stderr);
+        assert.ok(errLines.at(-1).startsWith(NEXT), res.stderr);
+        assert.ok(!/^\s+at /m.test(res.stderr), res.stderr);
+      }
+      assert.throws(() => parseArgs(['--baseline']), /--baseline needs a path/);
+      assert.throws(() => parseArgs(['--baseline', '--update']), /--baseline needs a path/);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('(aa) reportUsageFailure exits 2 with a masked first line and one next: line', () => {
+    const { code, lines } = reportUsageFailure(new Error('bad\u0007thing\n    at stack'));
+    assert.equal(code, 2);
+    assert.equal(lines.length, 2);
+    assert.equal(lines[0], 'lint-baseline: bad arguments — bad?thing');
+    assert.ok(lines[1].startsWith(NEXT));
+  });
+
+  it('(bb) reportBaselineFailure masks control characters on the first line too', () => {
+    const file = 'a\u0007b\tc.json';
+    const { lines } = reportBaselineFailure(new Error(`baseline ${file} is not valid JSON`), file);
+    assert.equal(lines.length, 2);
+    assert.ok(lines[0].includes('a?b?c.json'), lines[0]);
+    assert.ok(lines.every((l) => !/[\u0000-\u001f\u007f-\u009f]/.test(l)), JSON.stringify(lines));
+  });
+
+  it('(cc) the re-baseline hint is carried into the next: line', () => {
+    const hint = 'node sdlc/tools/check-lint-baseline.mjs --update --baseline .sdlc/lint-baseline.json';
+    assert.ok(reportBaselineFailure(new Error('x'), 'x.json', hint).lines.at(-1).includes(hint));
+    assert.ok(String(reportMissingBaseline('x.json', hint).lines.at(-1)).includes(hint));
   });
 });
 

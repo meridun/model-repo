@@ -106,7 +106,7 @@ does):
 |---|---|---|
 | `DESIGN_ARTIFACTS` | *(design UX track)* the fork's conventions for design artifacts — what storyboards/mockups are, where they live, how they're authored; leave unbound to run spec-track only | `docs/mockups/ per its README` |
 | `KNOWN_ENV_LIMITS` | *(verify)* declared environment limitations: the gate that can't run, its accepted substitute, and the report wording | `integration suite needs local MySQL — covered via Docker e2e` |
-| `LINT_RATCHET_CMD` | *(build, verify)* the lint ratchet's invocation, read only where `LINT_CMD` is bound to the ratchet (§ 5); leave unbound otherwise | `node sdlc/tools/check-lint-baseline.mjs` · `npm run lint:baseline` |
+| `LINT_RATCHET_CMD` | *(build, verify)* the lint ratchet's invocation, read only where `LINT_CMD` is bound to the ratchet (§ 5); leave unbound otherwise; pass `--baseline` pointing at the instance layer so a re-sync of `sdlc/` cannot overwrite it | `node sdlc/tools/check-lint-baseline.mjs --baseline .sdlc/lint-baseline.json` · `npm run lint:baseline` |
 | `DEP_AUDIT_CMD` | dependency-vulnerability scanner; binds intake's per-pass sweep (one batch issue, never a per-issue gate) and audit's lockfile-diff check | `npm audit --json` · `pip-audit` · `cargo audit` |
 | `MIGRATIONS_DIR` | schema-migrations directory; when a diff touches it, verify runs the migration checks and audit checks the diff shape | `db/migrations/` |
 | `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | *(with `MIGRATIONS_DIR`)* roll the newest migration(s) back / forward against a disposable DB | `dbmate down` / `dbmate up` · `alembic downgrade -1` / `alembic upgrade head` |
@@ -206,15 +206,25 @@ Prose lines may stay as a human mirror; the edge is authoritative from here.
 A lane gate of "`<LINT_CMD>` clean" is unenforceable when `<DEFAULT_BRANCH>` is already red: a
 worker can't tell its own breakage from inherited errors, so the gate is either ignored or blocks
 everything. `sdlc/tools/check-lint-baseline.mjs` is a per-rule-id **ratchet**: it grandfathers the
-current ESLint error counts in a committed `sdlc/tools/lint-baseline.json` and fails only on
+current ESLint error counts in a committed baseline file and fails only on
 growth — counts may hold or shrink, never grow — and a rule id absent from the baseline (a new
 error class) also fails. It resolves `eslint` from *your* repo (a devDependency there; the script
 itself has no dependencies) and runs through the ESLint Node API with `cache: false`, so a stale
-`.eslintcache` can't produce phantom counts on one host and not another.
+`.eslintcache` can't produce phantom counts on one host and not another. It always lints the
+repository it lives in (the root above `sdlc/tools/`), from any working directory, so a run from a
+subdirectory gives the same verdict as a run from the root.
 
-1. Add `"lint:baseline": "node sdlc/tools/check-lint-baseline.mjs"` to `package.json` scripts.
+**Keep the baseline in your instance layer.** The default `sdlc/tools/lint-baseline.json` sits
+inside the copied `sdlc/` tree, which a re-sync from upstream can overwrite. Pass `--baseline`
+pointing outside it — for example `--baseline .sdlc/lint-baseline.json`, next to your profile — in
+the `lint:baseline` script, so the seed step, the CI step and every `--update` use it. The default
+path stays for compatibility. A relative `--baseline` resolves against the working directory, so
+run the script from the repository root.
+
+1. Add `"lint:baseline": "node sdlc/tools/check-lint-baseline.mjs --baseline .sdlc/lint-baseline.json"`
+   to `package.json` scripts.
 2. From a clean, fully installed checkout of `<DEFAULT_BRANCH>`, seed the baseline:
-   `npm run lint:baseline -- --update` and commit `sdlc/tools/lint-baseline.json`.
+   `npm run lint:baseline -- --update` and commit `.sdlc/lint-baseline.json`.
 3. Add a CI step on every PR (deterministic across hosts — `npm ci` first):
    ```yaml
    - name: Lint ratchet — ESLint error counts must not grow
@@ -228,10 +238,14 @@ itself has no dependencies) and runs through the ESLint Node API with `cache: fa
    counts with `--update` (a re-baseline that *raises* a count is a review flag, not a fix).
 
 A malformed, unreadable or wrong-shaped baseline file exits 2 with a one-line reason and a final
-`lint-baseline: next:` line, like every other failure. When more than 20 rules fail, the full list
-is written to `detail.txt` in a fresh `os.tmpdir()/lint-baseline-XXXXXX/` directory (created
-exclusively, never overwriting an existing path); the path is printed. One small directory is left
-per failing run, so clear them on shared runners.
+`lint-baseline: next:` line, like every other failure. So does a missing baseline file in check
+mode (`lint-baseline: baseline not found — <file>`; seed it with `--update`, which creates it) and
+a `--baseline` with no value (`lint-baseline: bad arguments — …`). When a non-default
+`--baseline` is in use, every re-baseline hint the script prints carries it. On every failing run
+the full per-rule list is written to `detail.txt` in a fresh `os.tmpdir()/lint-baseline-XXXXXX/`
+directory (created exclusively, never overwriting an existing path) and the path is printed; the
+console list itself is capped at 20 rules. One small directory is left per failing run, so clear
+them on shared runners.
 
 Non-ESLint stacks: the pure helpers (`aggregateCounts` / `compareToBaseline` / `reportCheck`)
 are generic — swap `lintRepo` for your linter's JSON output and keep the same baseline shape.
