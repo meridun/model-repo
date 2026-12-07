@@ -59,6 +59,7 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 | `VERIFY_STANCE` | the `verifier` role's adversarial stance, checklist in `.github/agents/verifier.agent.md` (this repo ships the role agents, `docs/Development_ModelRouting.md`) | verify: an extra review stance or checklist the lane applies **inline** — never spawned, never delegated. Unbound → that clause is skipped |
 | `AUDIT_STANCE` | the `security-executor` role's checklist in `.github/agents/security-executor.agent.md` | audit: an extra review stance or checklist the lane applies **inline**, adversarially — never spawned, never delegated. Unbound → that clause is skipped |
 | `TELEMETRY_ENV` | | dispatch: where the dispatcher's launch environment enables Claude Code telemetry, and the static resource tag it sets (variable list in `docs/Development_SdlcAdoption.md`); never the secret itself. Unbound → no telemetry, and the digest says `telemetry: off`. Prompt, response and tool content stay redacted; never bind a content-logging variable |
+| `GARDEN_FINDINGS` | *(unbound: no detector until the doc-drift detector, part (b) of #32, lands)* | dispatch Step 0c: path, relative to `<REPO_PATH>`, of a drift detector's findings file (a JSON array of `{"title", "body", "duplicate_of"?}`, the `discover` schema). Bound → the binding's `garden` op files each new finding as a `stage:intake` issue on `sdlc:hold`, at most 3 open at once; a human removes the hold to release each one. Unbound → Step 0c is skipped and the digest says `garden: off`. A detector must never write a security-sensitive finding there |
 
 ## Variation points (`docs/Development_SdlcComposability.md`)
 
@@ -66,7 +67,8 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 - **VP1 tracker:** exactly as `bindings/gh-issue/BINDING.md`; labels per its `labels.md`.
 - **VP2 topology:** single repo.
 - **VP3 modules:** design UX track **off** (`DESIGN_ARTIFACTS` unbound — spec track only); PSI
-  lane **off**; lessons loop **on** (`LESSONS_DIR` bound).
+  lane **off**; lessons loop **on** (`LESSONS_DIR` bound); gardening generator **off**
+  (`GARDEN_FINDINGS` unbound — dispatch Step 0c skipped).
 - **VP4 dispatcher:** trigger is **a scheduled task** (`sdlc-dispatch`, hourly, one
   `dispatch.md` cycle per run), plus manual focused runs (`focus.md`) under `attended.md`. Work
   is released by hand: the owner files issues with `sdlc:hold` and removes the hold one issue at

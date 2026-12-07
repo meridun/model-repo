@@ -148,6 +148,7 @@ same operation names. `<SDLC_CLI>` = `pwsh ./sdlc.ps1` in that fork.
 | `dep-edge` | add a predecessor/successor link |
 | `file` | create a Feature (stage:intake tag) — or a PBI under it |
 | `discover` | none — not supported; the worker lists discoveries in its emit body only |
+| `garden` | none — not supported; dispatch Step 0c is skipped (`garden: off`) |
 | `close` | Feature State → Done (only at `complete`) or Removed (intake CLOSE) |
 | `pr-open` | `az repos pr create` in the child's repo, linked to the PBI |
 | `reap` | §4 — Task claim line cleared + `sdlc:wip` removed, note in the Task |

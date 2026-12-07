@@ -258,6 +258,7 @@ fallback, normative for what the op must do.
 | `dep-migrate` | `sdlc deps --migrate --apply` (every `cycle-prep --apply`, the `=== deps-migrate ===` section, before `deps`; dry run without `--apply`); prose in an untrusted, unvouched issue's body is skipped (`deps --migrate: skipped #<n> — untrusted author, …`) | §6 per prose line, by hand, trusted or vouched issues only |
 | `readiness-derive` | `sdlc deps --apply` (every `cycle-prep --apply`); `LINT` lines: `label-only-blocked`, `cycle` | skip — the labels are optional |
 | `sweep-ack` | `sdlc sweep --ack` **after** processing the work-list (at-least-once delivery) | none — the sweep is bounded by its ~24 h window and idempotent |
+| `garden` | `sdlc garden --findings <path> [--apply]` (dispatch Step 0c, only where the profile binds `GARDEN_FINDINGS`; never a `cycle-prep` section). `--findings` is required, with no default; a relative path resolves against the main checkout. The file is the `discover` schema (`{"title", "body", "duplicate_of"?}`, same limits). A missing file prints `garden: no findings file at <path>; nothing filed` and an empty array `garden: nothing to file` (exit 0, no `gh` call). Reads every `sdlc:garden` issue once (`gh issue list --label sdlc:garden --state all --limit 1000 --json number,state,body`) and the open issues for dup candidates; a failed read refuses with nothing written. Per finding, keyed `sdlc:garden-key <12 hex>` (SHA-256 over `garden\n<normalised title>`), read only from a body's first line: `existing #n` when that key heads any `sdlc:garden` issue, open or closed; `duplicate of #n, not filed` when its `duplicate_of` is open (a `duplicate_of` that is not open refuses); `at cap (<n> open of 3), not filed` when `GARDEN_CAP` (3) open `sdlc:garden` issues exist in total; else file. Dry run prints the plan with dup candidates (untrusted titles withheld) and `garden: dry run — would …`. `--apply` re-reads the `sdlc:garden` list immediately before each create and re-plans that finding, then one `gh issue create --title … --body … --label stage:intake --label sdlc:hold --label sdlc:garden`, body headed by the key line with the detector text fenced and `\| `-quoted, a dup-search line and a fixed hold-release line; it logs `filed #n on sdlc:hold` and ends `garden: filed <f>, existing <e>, duplicate <d>, over cap <c>; open <n> of 3`. Never edits, comments on, closes or relabels an existing issue; never calls `git` | the same two reads, the same per-finding rules, a fresh read of the `sdlc:garden` list before each create, and one `gh issue create` with the three labels per new finding; stop at 3 open |
 
 **Dispatcher shortcuts.** `sdlc cycle-prep --apply` runs the whole zero-judgment pre-dispatch
 sequence (mint → maint-lock → lanes → gate --reap → trust-park → deps-migrate → deps → sweep →
@@ -282,7 +283,9 @@ parked/hold lists, an `awaiting approval: #a, #b` line (open issues by an untrus
 `sdlc:vouched`; `none`, or `unavailable` when associations could not be read), and the
 arrivals/departures delta vs the last cycle. `sdlc vouch <n>` is the human's approve command and
 never the dispatcher's.
-`sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc thread <issue>` is the
+`sdlc stage-repair <issue>` is Step 0b's zero-stage repair; `sdlc garden --findings
+<GARDEN_FINDINGS> --apply` is Step 0c's gardening generator, run on its own after `cycle-prep`
+and only where the profile binds the key; `sdlc thread <issue>` is the
 worker's trust-filtered view of an issue. `sdlc worktree <issue> <type>/<issue>-<slug>` adds the
 issue worktree at `<WORKTREE_ROOT>/<issue>` on that branch (a missing or non-conforming branch is
 refused before any git call) and junctions its `node_modules` to the main checkout's install.
@@ -346,6 +349,13 @@ refused before any git call) and junctions its `node_modules` to the main checko
   PARKs with a comment that names no detail and gives the detail only to the dispatcher
   (`../../README.md`, WORK *Discoveries*). The CLI cannot tell a security finding from any other
   entry; this rule is the worker's.
+- **A gardening issue is public on a public repo, and its text is a detector's.** `sdlc garden`
+  files with the owner's token, on `sdlc:hold`, with the detector text fenced and quoted as
+  data, so a human reads each one before removing the hold. A detector must never emit a
+  security-sensitive finding: the CLI cannot tell one from any other entry. Two dispatchers on
+  different machines can each pass the pre-create re-read and file the same finding once; the
+  cap bounds it, and a human closes the held duplicate. Create the `sdlc:garden` label first
+  (`labels.md`): without it the create fails and the step reports an error.
 - **`.git/sdlc-held/` is never swept.** Each held-finding file stays until the human deletes it
   after reading it. Modes `0o700` (directory) and `0o600` (file) are best-effort: Windows
   ignores them, so the file is only as private as the checkout's directory.
