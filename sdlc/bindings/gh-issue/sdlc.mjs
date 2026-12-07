@@ -3639,18 +3639,45 @@ function fetchLiveOwner(gh, issue, events) {
 }
 
 /**
- * A report line's owner note, `owner <run-id>` or `owner unknown` (no trusted
- * live claim, or a read failed). `events` is the timeline the caller already
- * read, null if that read failed, or omitted to read it here.
+ * An issue's comments through an optional per-invocation cache (#30):
+ * `cycle-prep` shares one `Map` between its lanes and gate sections so each
+ * locked issue's comments are read once per cycle. A failed read throws and is
+ * never cached. Verify-before-write re-reads call `fetchLockComments` directly.
  */
-function ownerNote(gh, issue, events) {
+function readLockComments(gh, issue, cache) {
+  const key = String(issue);
+  if (cache instanceof Map && cache.has(key)) return cache.get(key);
+  const comments = fetchLockComments(gh, issue);
+  if (!Array.isArray(comments)) throw new Error('comments are not a list');
+  if (cache instanceof Map) cache.set(key, comments);
+  return comments;
+}
+
+/**
+ * A locked issue's owner and retry hold from one comments read (#30):
+ * `{ owner, hold, text }`. `text` is the report line's owner note, `owner
+ * <run-id>` or `owner unknown` (no trusted live claim, or a read failed).
+ * `hold` is a `retryHold` result or null. `events` is the timeline the caller
+ * already read, null if that read failed, or omitted to read it here. Any read
+ * failure gives owner and hold null: unknown data never holds a lock.
+ */
+function lockNote(gh, issue, events, cache) {
   try {
     const tl = events === undefined ? fetchTimeline(gh, issue) : events;
-    return `owner ${formatOwner(fetchLiveOwner(gh, issue, tl))}`;
+    if (!Array.isArray(tl)) throw new Error('timeline unavailable');
+    const comments = readLockComments(gh, issue, cache);
+    const boundaryIso = lastUnlabeledAt(tl, WIP_LABEL);
+    const owner = liveClaimOwner(comments, boundaryIso);
+    const hold = retryHold(comments, { boundaryIso, nowMs: Date.now() });
+    return { owner, hold, text: `owner ${formatOwner(owner)}` };
   } catch {
-    return 'owner unknown';
+    return { owner: null, hold: null, text: 'owner unknown' };
   }
 }
+
+/** A hold's `attempt <k> of <max>` and class for a report line (#30). */
+const holdAttempt = (h) => `${h?.attempt ?? '?'} of ${RETRY_MAX_ATTEMPTS}`;
+const holdClass = (h) => h?.cls ?? 'unknown';
 
 /**
  * README CLAIM step 3: on a lost race, only the loser's own claim comment may
@@ -3747,7 +3774,27 @@ function cmdClaim(args, { gh, git, log }) {
   }
   // Author-trust gate (#17), before any write: an explicit issue number must
   // not bypass the eligibility rule `claim --next` applies.
-  requireTrustedIssue(gh, issue, 'claim');
+  const info = requireTrustedIssue(gh, issue, 'claim');
+  // Retry hold (#30): a locked issue in a pending transient-failure retry hold
+  // is refused before any write. A failed read refuses nothing (as before).
+  if (info.labels.includes(WIP_LABEL)) {
+    let hold = null;
+    try {
+      hold = retryHold(fetchLockComments(gh, issue), {
+        boundaryIso: fetchClaimBoundary(gh, issue), nowMs: Date.now(),
+      });
+    } catch {
+      hold = null;
+    }
+    if (hold && !hold.due) {
+      throw new SdlcError(
+        `claim refused: #${issue} is in a transient-failure retry hold until ${hold.retryAt} `
+          + `(attempt ${holdAttempt(hold)}, ${holdClass(hold)})`,
+        { next: 'pick the next candidate (this counts like a lost race); the dispatcher\'s gate '
+          + 'releases the hold once that time passes.' },
+      );
+    }
+  }
   gh(['issue', 'edit', issue, '--add-label', WIP_LABEL]);
   let myCommentUrl = null;
   if (runId) {
@@ -4709,7 +4756,51 @@ function cmdGarden(args, { gh, log, files = fs }, root) {
   log(`garden: ${summary(openNow)}`);
 }
 
-function cmdGate(args, { gh, log }) {
+/**
+ * Release one due retry hold (#30), verify-before-write: re-read the labels,
+ * the timeline and the comments fresh; only when the issue still carries
+ * `sdlc:wip` and the fresh hold is due with the same record, post the retry-due
+ * comment (it settles the hold) and then remove the label, the `release`
+ * order. Otherwise write nothing and log why.
+ */
+function releaseDueHold(gh, log, it) {
+  let fresh = null;
+  try {
+    const labels = fetchLabelNames(gh, it.number);
+    if (!labels.includes(WIP_LABEL)) {
+      log(`  retry release skipped — ${WIP_LABEL} already removed`);
+      return;
+    }
+    const events = fetchTimeline(gh, it.number);
+    const comments = fetchLockComments(gh, it.number);
+    if (!Array.isArray(comments)) throw new Error('comments are not a list');
+    fresh = retryHold(comments, { boundaryIso: lastUnlabeledAt(events, WIP_LABEL), nowMs: Date.now() });
+  } catch (err) {
+    log(`  retry release skipped — re-read failed (${oneLine(String(err.message).split('\n')[0])})`);
+    return;
+  }
+  if (!fresh) {
+    log('  retry release skipped — hold gone on re-read');
+    return;
+  }
+  if (!fresh.due || fresh.createdAt !== it.hold.createdAt) {
+    log('  retry release skipped — hold no longer due on re-read');
+    return;
+  }
+  const n = String(it.number);
+  gh(['issue', 'comment', n, '--body',
+    retryDueComment({ attempt: fresh.attempt ?? '?', max: RETRY_MAX_ATTEMPTS, cls: holdClass(fresh) })]);
+  try {
+    gh(['issue', 'edit', n, '--remove-label', WIP_LABEL]);
+  } catch (err) {
+    log(`  retry release incomplete — the retry-due comment posted but removing ${WIP_LABEL} failed `
+      + `(${oneLine(String(err.message).split('\n')[0])}); the hold is settled, so the age rule reaps it`);
+    return;
+  }
+  log(`  retry released: removed ${WIP_LABEL} from #${n} (attempt ${holdAttempt(fresh)} due)`);
+}
+
+function cmdGate(args, { gh, log, commentCache }) {
   const reap = args.includes('--reap');
   const snapshot = snapshotOpenIssues(gh, 'number,labels,updatedAt');
   const wip = snapshot.filter((i) => (i.labels ?? []).some((l) => l.name === WIP_LABEL));
@@ -4727,19 +4818,32 @@ function cmdGate(args, { gh, log }) {
     }
     const stamp = addedAt ?? i.updatedAt;
     const ageMs = now - new Date(stamp).getTime();
-    return { number: i.number, ageMs, viaTimeline: addedAt !== null, events };
+    // One comments read per locked issue names the owner (#62) and finds a
+    // retry hold (#30); a failed read gives neither.
+    const note = lockNote(gh, i.number, events, commentCache);
+    return { number: i.number, ageMs, viaTimeline: addedAt !== null, events, note, hold: note.hold };
   });
 
   // Each line ends with the live claim's owner (#62); `owner unknown` when no
   // trusted live claim is found or a read failed.
   const plan = planGate(wipItems);
   for (const it of plan.live) {
-    const owner = ownerNote(gh, it.number, it.events);
     const age = fmtAge(it.ageMs);
-    log(`gate: LIVE #${it.number} (${age}) — worker running; ineligible this cycle. ${owner}`);
+    log(`gate: LIVE #${it.number} (${age}) — worker running; ineligible this cycle. ${it.note.text}`);
+  }
+  // A pending retry hold (#30) is never reaped, whatever the lock's age.
+  for (const it of plan.retry) {
+    log(`gate: RETRY #${it.number} (lock ${fmtAge(it.ageMs)}) — transient-failure retry hold, attempt `
+      + `${holdAttempt(it.hold)} (${holdClass(it.hold)}), until ${it.hold.retryAt}; ineligible this `
+      + `cycle. ${it.note.text}`);
+  }
+  for (const it of plan.due) {
+    log(`gate: RETRY-DUE #${it.number} — retry hold due since ${it.hold.retryAt} (attempt `
+      + `${holdAttempt(it.hold)}, ${holdClass(it.hold)})`);
+    if (reap) releaseDueHold(gh, log, it);
   }
   for (const it of plan.reap) {
-    const owner = ownerNote(gh, it.number, it.events);
+    const owner = it.note.text;
     log(`gate: REAP #${it.number} (stale ${fmtAge(it.ageMs)}) ${owner}`);
     if (reap) {
       // Verify-before-write: the snapshot may be stale under concurrent
@@ -4762,6 +4866,14 @@ function cmdGate(args, { gh, log }) {
         }
       } catch {
         freshAgeMs = null;
+      }
+      // A retry hold scheduled since the snapshot (#30) is never reaped.
+      const freshHold = Array.isArray(it.events) && Array.isArray(comments)
+        ? retryHold(comments, { boundaryIso: lastUnlabeledAt(it.events, WIP_LABEL), nowMs: Date.now() })
+        : null;
+      if (freshHold && !freshHold.due) {
+        log(`  reap skipped — retry hold until ${freshHold.retryAt}`);
+        continue;
       }
       if (freshAgeMs !== null && freshAgeMs < WIP_STALE_MS) {
         log(`  reap skipped — fresh claim (${fmtAge(freshAgeMs)}); another run got here first. `
@@ -4792,6 +4904,7 @@ function cmdGate(args, { gh, log }) {
     }
   }
   if (plan.reap.length && !reap) log('gate: run with --reap to remove the stale lock(s) and comment.');
+  if (plan.due.length && !reap) log('gate: run with --reap to release the due retry hold(s).');
   if (plan.decision === 'clear') log('gate: CLEAR — no wip locks.');
 }
 
@@ -4820,64 +4933,154 @@ const NEXT_RELEASE_LEAVE =
  * can land there, and so can a `claim --next` on another machine working from
  * a stale eligibility snapshot (taken while the issue was unlocked).
  */
-function cmdRelease(args, { gh, log }) {
-  if (args.length !== 2) {
-    throw new SdlcError('release requires an issue and a run-id: sdlc release <issue> <run-id>');
-  }
-  const issue = requireIssue(args[0]);
-  if (!/^[1-9]\d*$/.test(issue)) {
-    throw new SdlcError(
-      `release: issue number must be a positive integer without leading zeros, got "${args[0]}"`,
-    );
-  }
-  const runId = args[1];
-  if (!isValidRunId(runId)) {
-    throw new SdlcError(
-      `release: invalid run-id "${runId}" (a letter or digit, then letters, digits, '.', '_' or `
-        + "'-', at most 128 characters; 'unknown' is reserved)",
-    );
-  }
-
+/**
+ * The reads and refusals `release` and `retry` share (#62, #30): the issue,
+ * then its timeline, then its comments, immediately before any write. Refuses
+ * (SdlcError, `<verb> refused: …`, nothing written) on any read failure, a
+ * pull request, a closed issue, no `sdlc:wip`, no live trusted owner, or an
+ * owner other than `runId`. Returns `{ info, comments, events }`.
+ */
+function readOwnedLock(gh, issue, runId, verb) {
   let info;
-  let owner;
+  let owner = null;
+  let comments = null;
+  let events = null;
   try {
     info = fetchIssueTrust(gh, issue);
     // An error object or other non-issue payload is a failed read, not a closed issue.
     if (!Number.isInteger(info.number) || !info.state) throw new Error('not an issue payload');
-    owner = info.pullRequest || info.state !== 'OPEN' || !info.labels.includes(WIP_LABEL)
-      ? null
-      : fetchLiveOwner(gh, issue, fetchTimeline(gh, issue));
+    if (!info.pullRequest && info.state === 'OPEN' && info.labels.includes(WIP_LABEL)) {
+      events = fetchTimeline(gh, issue);
+      comments = fetchLockComments(gh, issue);
+      if (!Array.isArray(comments)) throw new Error('comments are not a list');
+      owner = liveClaimOwner(comments, lastUnlabeledAt(events, WIP_LABEL));
+    }
   } catch (err) {
     const why = String(err.message).split('\n')[0];
-    throw new SdlcError(`release refused: could not read #${issue} (${why}); nothing written`, {
+    throw new SdlcError(`${verb} refused: could not read #${issue} (${why}); nothing written`, {
       next: `retry; if it persists, check \`gh\` auth. ${NEXT_RELEASE_LEAVE}`,
     });
   }
   if (info.pullRequest) {
-    throw new SdlcError(`release refused: #${issue} is a pull request, not an issue`);
+    throw new SdlcError(`${verb} refused: #${issue} is a pull request, not an issue`);
   }
   if (info.state !== 'OPEN') {
-    throw new SdlcError(`release refused: #${issue} is not open`, {
-      next: 'nothing to release: record it and move on.',
+    throw new SdlcError(`${verb} refused: #${issue} is not open`, {
+      next: `nothing to ${verb}: record it and move on.`,
     });
   }
   if (!info.labels.includes(WIP_LABEL)) {
-    throw new SdlcError(`release refused: #${issue} does not carry ${WIP_LABEL}`, {
-      next: 'nothing to release (the worker emitted, or a reap or release got there first): '
+    throw new SdlcError(`${verb} refused: #${issue} does not carry ${WIP_LABEL}`, {
+      next: `nothing to ${verb} (the worker emitted, or a reap or release got there first): `
         + 'record it and move on.',
     });
   }
   if (owner === null) {
     const why = 'has no live trusted sdlc:claim (owner unknown)';
-    throw new SdlcError(`release refused: #${issue} ${why}`, { next: NEXT_RELEASE_LEAVE });
+    throw new SdlcError(`${verb} refused: #${issue} ${why}`, { next: NEXT_RELEASE_LEAVE });
   }
   if (owner !== runId) {
     const who = formatOwner(owner); // `unknown` for a malformed owner, as heal/gate print it
-    throw new SdlcError(`release refused: #${issue} is owned by ${who}, not ${runId}`, {
+    throw new SdlcError(`${verb} refused: #${issue} is owned by ${who}, not ${runId}`, {
       next: 'another run owns this lock: leave its label and claim alone and record '
         + '`claimed by <run-id>`.',
     });
   }
+  return { info, comments, events };
+}
+
+/** Shared argument checks for `release` and `retry`: canonical issue, valid run-id. */
+function requireOwnedLockArgs(verb, issueArg, runId) {
+  const issue = requireIssue(issueArg);
+  if (!/^[1-9]\d*$/.test(issue)) {
+    throw new SdlcError(
+      `${verb}: issue number must be a positive integer without leading zeros, got "${issueArg}"`,
+    );
+  }
+  if (!isValidRunId(runId)) {
+    throw new SdlcError(
+      `${verb}: invalid run-id "${runId}" (a letter or digit, then letters, digits, '.', '_' or `
+        + "'-', at most 128 characters; 'unknown' is reserved)",
+    );
+  }
+  return issue;
+}
+
+/**
+ * `sdlc retry <issue> <run-id> <class>` (#30): the dispatcher's response to a
+ * transient-classified stall of its own worker. `<class>` must be a
+ * `TRANSIENT_CLASSES` member. Reads and refusals are `release`'s
+ * (`readOwnedLock`): `<run-id>` must own the live claim, and any doubt writes
+ * nothing, so the dispatcher falls back to resume-once-then-park. Then, from
+ * the trusted retry records since the last reset (`planRetry`):
+ *   - schedule: one comment, the retry record, which settles the claim and
+ *     keeps `sdlc:wip` as the retry hold until retry-at. No label write.
+ *   - park (attempt limit reached): add `sdlc:needs-human`, post the limit-park
+ *     comment (it settles the claim), remove `sdlc:wip`.
+ */
+function cmdRetry(args, { gh, log }) {
+  if (args.length !== 3) {
+    throw new SdlcError('retry requires an issue, a run-id and a class: sdlc retry <issue> <run-id> <class>');
+  }
+  const issue = requireOwnedLockArgs('retry', args[0], args[1]);
+  const runId = args[1];
+  const cls = args[2];
+  if (!isTransientClass(cls)) {
+    throw new SdlcError(
+      `retry: "${oneLine(cls).slice(0, 60)}" is not a transient class (${TRANSIENT_CLASSES.join(', ')})`,
+      { next: 'not transient: take the existing path (resume once, then park); nothing was written.' },
+    );
+  }
+  const { comments } = readOwnedLock(gh, issue, runId, 'retry');
+  const plan = planRetry(comments, Date.now());
+
+  if (plan.action === 'schedule') {
+    gh(['issue', 'comment', issue, '--body', retryScheduleComment({
+      runId, cls, attempt: plan.attempt, max: RETRY_MAX_ATTEMPTS, retryAt: plan.retryAt,
+    })]);
+    log(`retry: #${issue} attempt ${plan.attempt} of ${RETRY_MAX_ATTEMPTS} scheduled — not before `
+      + `${plan.retryAt} (${cls}); claim by ${runId} settled; ${WIP_LABEL} kept as the hold`);
+    return;
+  }
+
+  try {
+    gh(['issue', 'edit', issue, '--add-label', 'sdlc:needs-human']);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`retry refused: could not add sdlc:needs-human to #${issue} (${why}); nothing else written`, {
+      next: 'take the existing path (resume once, then park).',
+    });
+  }
+  try {
+    gh(['issue', 'comment', issue, '--body', retryParkComment({
+      runId, cls, max: RETRY_MAX_ATTEMPTS, runIds: plan.runIds,
+    })]);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`retry incomplete: #${issue} now carries sdlc:needs-human but the limit comment failed (${why}); ${WIP_LABEL} left in place`, {
+      next: `do not retry: the issue is parked. Free the lock with \`sdlc release ${issue} ${runId}\`.`,
+    });
+  }
+  try {
+    gh(['issue', 'edit', issue, '--remove-label', WIP_LABEL]);
+  } catch (err) {
+    const why = String(err.message).split('\n')[0];
+    throw new SdlcError(`retry incomplete: #${issue} is parked and its claim by ${runId} is settled, but removing ${WIP_LABEL} failed (${why})`, {
+      next: `do not retry: the claim is settled, so a retry refuses. ${NEXT_RELEASE_LEAVE}`,
+    });
+  }
+  log(`retry: #${issue} attempt limit ${RETRY_MAX_ATTEMPTS} reached — parked; released ${WIP_LABEL} `
+    + `(owner ${runId})`);
+}
+
+function cmdRelease(args, { gh, log }) {
+  if (args.length !== 2) {
+    throw new SdlcError('release requires an issue and a run-id: sdlc release <issue> <run-id>');
+  }
+  const issue = requireOwnedLockArgs('release', args[0], args[1]);
+  const runId = args[1];
+
+  readOwnedLock(gh, issue, runId, 'release');
 
   // `runId` passed `isValidRunId` and equals the owner, so it cannot carry a
   // newline, a mention or markup into the comment.
@@ -4999,9 +5202,21 @@ function cmdMaintRelease(args, { log }, root) {
   log(`maint-release: RELEASED${runId ? ` ${runId}` : ''}`);
 }
 
-function cmdLanes(args, { gh, log }) {
+function cmdLanes(args, { gh, log, commentCache }) {
   const focusIssue = parseFocusIssue(args);
-  const snapshot = snapshotOpenIssuesWithDeps(gh, log);
+  // Retry holds (#30): read the comments of each LOCKED issue only (an
+  // eligible issue is never read); a failed read is silent and counts `wip`
+  // (the gate section reports reads). `cycle-prep` shares the cache with gate.
+  const snapshot = snapshotOpenIssuesWithDeps(gh, log).map((i) => {
+    if (!(i.labels ?? []).some((l) => (typeof l === 'string' ? l : l?.name) === WIP_LABEL)) return i;
+    let hold = null;
+    try {
+      hold = retryHold(readLockComments(gh, i.number, commentCache), { nowMs: Date.now() });
+    } catch {
+      hold = null;
+    }
+    return hold ? { ...i, retryHold: hold } : i;
+  });
   const { lanes, integrity, enrol, enrolSkipped, focus } = focusIssue
     ? focusLanes(snapshot, focusIssue)
     : computeLanes(snapshot);
@@ -5019,6 +5234,14 @@ function cmdLanes(args, { gh, log }) {
         .join('; ')}`,
     );
   }
+  const held = snapshot.filter((i) => i.retryHold)
+    .filter((i) => WORKER_LANES.concat('queued').some((lane) => lanes[lane].retry.some((r) => r.number === i.number)));
+  if (held.length) {
+    log(`retry hold (transient failure): ${held.map((i) => {
+      const h = i.retryHold;
+      return `#${i.number} ${h.due ? 'due' : `until ${h.retryAt}`} (attempt ${holdAttempt(h)})`;
+    }).join('; ')}`);
+  }
   if (focus) log(formatFocusLine(focus));
   // Step 0b's zero-stage work-list (global even when focused, like integrity).
   log(formatEnrolLine({ enrol, enrolSkipped }));
@@ -5035,6 +5258,17 @@ function cmdLanes(args, { gh, log }) {
 
 /** A `heal` STALLED line's verdict; the live claim's owner follows it (#62). */
 const HEAL_STALLED = `STALLED — still carries ${WIP_LABEL}; worker did not emit an outcome.`;
+
+/**
+ * A heal line's verdict for a locked issue: STALLED, or for a retry hold (#30)
+ * RETRY HOLD, which needs no action. The owner note follows either (#62).
+ */
+function healLockLine(note) {
+  const h = note.hold;
+  if (!h) return `${HEAL_STALLED} ${note.text}`;
+  const when = h.due ? 'due; Step 0 releases it.' : `not before ${h.retryAt}; not a stalled worker.`;
+  return `RETRY HOLD — transient-failure retry ${holdAttempt(h)} ${when} ${note.text}`;
+}
 
 function cmdHeal(rawArgs, { gh, log }) {
   // Three forms:
@@ -5068,7 +5302,7 @@ function cmdHeal(rawArgs, { gh, log }) {
     const laneNote = lane ? ` (${lane})` : '';
     if (stillLocked) {
       // Owner read only for a locked issue (#62); `owner unknown` on any failure.
-      log(`heal: #${issue}${laneNote} ${HEAL_STALLED} ${ownerNote(gh, issue)}`);
+      log(`heal: #${issue}${laneNote} ${healLockLine(lockNote(gh, issue))}`);
     } else {
       log(`heal: #${issue}${laneNote} OK — lock cleared; ${stagesOf(labels)[0] ? `now stage:${stagesOf(labels)[0]}` : 'no stage label'}.`);
     }
@@ -5104,7 +5338,7 @@ function cmdHeal(rawArgs, { gh, log }) {
     return;
   }
   for (const number of stalled) {
-    log(`heal: #${number} (${lane}) ${HEAL_STALLED} ${ownerNote(gh, number)}`);
+    log(`heal: #${number} (${lane}) ${healLockLine(lockNote(gh, number))}`);
   }
 }
 
@@ -6521,11 +6755,14 @@ function cmdCyclePrep(args, deps, root) {
   try {
     // Snapshot + per-issue wip gate + deps + close-sweep peek (dispatch Step 0) — run
     // every cycle whether or not we hold the maintenance lock.
+    // One comments read per locked issue serves both lanes (retry bucket) and
+    // gate (owner + retry hold) (#30); gate's verify-before-write re-reads fresh.
+    const lockDeps = { ...deps, commentCache: new Map() };
     section('lanes');
-    cmdLanes(focusIssue ? ['--issue', focusIssue] : [], deps, root);
+    cmdLanes(focusIssue ? ['--issue', focusIssue] : [], lockDeps, root);
 
     section('gate');
-    cmdGate(['--reap'], deps, root);
+    cmdGate(['--reap'], lockDeps, root);
 
     // Visible park for issues by untrusted authors (#88): verify-before-write,
     // one comment per issue, nothing at all when associations are unavailable.
@@ -6627,8 +6864,12 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
 
   Dispatcher-side:
   sdlc gate     [--reap]            per-issue wip-lock ages (timeline-based) → LIVE/REAP/CLEAR; --reap re-verifies before writing
-                                    each LIVE/REAP line ends "owner <run-id>" or "owner unknown"
+                                    each LIVE/REAP line ends "owner <run-id>" or "owner unknown";
+                                    a pending retry hold is RETRY (never reaped), a due one RETRY-DUE (--reap releases it)
   sdlc release  <issue> <run-id>    drop ${WIP_LABEL} only if <run-id> owns the live claim (any age)
+  sdlc retry    <issue> <run-id> <class>  transient stall (class: ${TRANSIENT_CLASSES.join(' | ')}) of the worker owning the
+                                    live claim: post a retry record that settles the claim and keeps ${WIP_LABEL} as a
+                                    retry hold (backoff ${RETRY_BASE_MS / 60000} min doubling to ${RETRY_CAP_MS / 3600000} h), or park after ${RETRY_MAX_ATTEMPTS} attempts
   sdlc mint                         coin + print this cycle's run-id
   sdlc maint-lock    <run-id>       acquire the per-machine maintenance lock (exit 1 = held: skip Step 0a, never abort)
   sdlc maint-release <run-id>       release the maintenance lock (idempotent)
@@ -6686,6 +6927,7 @@ const COMMANDS = {
   garden: cmdGarden,
   gate: cmdGate,
   release: cmdRelease,
+  retry: cmdRetry,
   mint: cmdMint,
   'maint-lock': cmdMaintLock,
   'maint-release': cmdMaintRelease,
@@ -6724,6 +6966,8 @@ export function runSdlc(argv, deps = {}) {
     // by `vouch`: `tty.isatty(0)` answers like `process.stdin.isTTY` without
     // opening the stdin stream other commands read with `fs.readFileSync(0)`.
     isTTY = () => tty.isatty(0),
+    // A per-invocation comment cache (#30); absent by default. cycle-prep makes its own.
+    commentCache,
   } = deps;
   const [command, ...rest] = argv;
   if (!command || command === '--help' || command === '-h') {
@@ -6734,7 +6978,7 @@ export function runSdlc(argv, deps = {}) {
   if (!handler) {
     throw new SdlcError(`unknown command "${command}"`, { verbatimTail: `\n${USAGE}` });
   }
-  handler(rest, { gh, git, npm, log, statSize, files, readStdin, now, isTTY }, root);
+  handler(rest, { gh, git, npm, log, statSize, files, readStdin, now, isTTY, commentCache }, root);
 }
 
 // Only run when invoked directly, so tests can import the pure helpers.

@@ -9063,4 +9063,301 @@ describe('transient-failure retry backoff (#30)', () => {
       assert.equal('retryAt' in focus, false);
     });
   });
+
+  describe('commands', () => {
+    const N = '70';
+    const ago = (ms) => iso(Date.now() - ms);
+    const claimC = (run, createdAt) => at(`sdlc:claim ${run} build`, createdAt);
+    const schedC = (k, createdAt, retryAtIso, { run = RUN, cls = 'network' } = {}) => at(
+      retryScheduleComment({ runId: run, cls, attempt: k, max: RETRY_MAX_ATTEMPTS, retryAt: retryAtIso }),
+      createdAt,
+    );
+    const labelsKey = (n) => `issue view ${n} --json labels --jq .labels[].name`;
+    /** fakeExec whose `key` answers `answers[i]` on its i-th call (last one repeats). */
+    const seqExec = (responses, key, answers) => {
+      let i = 0;
+      const inner = fakeExec(responses);
+      const fn = (args) => {
+        if (args.join(' ') === key) {
+          inner.calls.push(args);
+          const a = answers[Math.min(i, answers.length - 1)];
+          i += 1;
+          return a;
+        }
+        return inner(args);
+      };
+      fn.calls = inner.calls;
+      return fn;
+    };
+
+    describe('sdlc retry', () => {
+      const fixture = (comments, over = {}) => ({
+        [issueTrustKey(N)]: issueTrust(70, { labels: ['stage:build', WIP_LABEL] }),
+        [timelineKey(N)]: JSON.stringify([
+          { event: 'labeled', label: { name: WIP_LABEL }, created_at: ago(3600000) },
+        ]),
+        [commentsKey(N)]: JSON.stringify(comments),
+        ...over,
+      });
+      const owned = [claimC(RUN, ago(3500000))];
+
+      it('schedules attempt 1: one comment, sdlc:wip untouched', () => {
+        const gh = fakeExec(fixture(owned));
+        const logs = [];
+        const before = Date.now();
+        runSdlc(['retry', N, RUN, 'network'], { gh, log: (m) => logs.push(m) });
+        const writes = writesOf62(gh.calls);
+        assert.equal(writes.length, 1);
+        assert.deepEqual(writes[0].slice(0, 4), ['issue', 'comment', N, '--body']);
+        const [rec] = parseRetryRecords([at(writes[0][4], iso(before))]);
+        assert.equal(rec.runId, RUN);
+        assert.equal(rec.attempt, 1);
+        assert.equal(rec.cls, 'network');
+        const delay = Date.parse(rec.retryAt) - before;
+        assert.ok(delay >= RETRY_BASE_MS && delay < RETRY_BASE_MS + 60000, String(delay));
+        assert.deepEqual(gh.calls.slice(0, 3).map((c) => c.join(' ')),
+          [issueTrustKey(N), timelineKey(N), commentsKey(N)]);
+        assert.match(logs[0], new RegExp(`^retry: #70 attempt 1 of 4 scheduled — not before \\S+Z `
+          + `\\(network\\); claim by ${RUN} settled; sdlc:wip kept as the hold$`));
+        // The posted record settles the claim and forms a pending hold.
+        const after = [...owned, at(writes[0][4], iso(Date.now()))];
+        assert.equal(liveClaimOwner(after), null);
+        assert.equal(retryHold(after).due, false);
+      });
+
+      it('parks at the attempt limit: add needs-human, comment, remove wip', () => {
+        const prior = [1, 2, 3, 4].map((k) => schedC(k, ago(9e6 - k), ago(8e6), { run: `run-${k}` }));
+        const gh = fakeExec(fixture([...prior, claimC(RUN, ago(60000))]));
+        const logs = [];
+        runSdlc(['retry', N, RUN, 'host-outage'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(writesOf62(gh.calls), [
+          ['issue', 'edit', N, '--add-label', 'sdlc:needs-human'],
+          ['issue', 'comment', N, '--body', retryParkComment({
+            runId: RUN, cls: 'host-outage', max: 4, runIds: ['run-1', 'run-2', 'run-3', 'run-4'],
+          })],
+          ['issue', 'edit', N, '--remove-label', WIP_LABEL],
+        ]);
+        assert.deepEqual(logs, [
+          `retry: #70 attempt limit 4 reached — parked; released sdlc:wip (owner ${RUN})`,
+        ]);
+      });
+
+      it('refuses bad arguments before any gh call', () => {
+        for (const args of [
+          [], [N, RUN], [N, RUN, 'network', 'x'], [N, RUN, 'red-tests'], [N, RUN, 'RATE-LIMIT'],
+          [N, RUN, ''], ['07', RUN, 'network'], ['abc', RUN, 'network'], [N, 'unknown', 'network'],
+          [N, '@x', 'network'],
+        ]) {
+          const gh = fakeExec(fixture(owned));
+          throwsSdlc(() => runSdlc(['retry', ...args], { gh, log: () => {} }));
+          assert.equal(gh.calls.length, 0, JSON.stringify(args));
+        }
+      });
+
+      it('refuses with nothing written: another owner, no sdlc:wip, unreadable comments', () => {
+        const cases = [
+          [fakeExec(fixture([claimC('run-other', ago(60000))])), /^retry refused: #70 is owned by run-other/],
+          [fakeExec(fixture(owned, { [issueTrustKey(N)]: issueTrust(70, { labels: ['stage:build'] }) })),
+            /^retry refused: #70 does not carry sdlc:wip/],
+          [failingOn(fixture(owned), commentsKey(N)), /^retry refused: could not read #70/],
+          [fakeExec(fixture(owned, { [commentsKey(N)]: '{}' })), /^retry refused: could not read #70/],
+        ];
+        for (const [gh, re] of cases) {
+          throwsSdlc(() => runSdlc(['retry', N, RUN, 'network'], { gh, log: () => {} }), re);
+          assert.deepEqual(writesOf62(gh.calls), []);
+        }
+      });
+
+      it('a failed needs-human add writes nothing else', () => {
+        const prior = [1, 2, 3, 4].map((k) => schedC(k, ago(9e6 - k), ago(8e6)));
+        const gh = failingOn(fixture([...prior, claimC(RUN, ago(60000))]),
+          `issue edit ${N} --add-label sdlc:needs-human`);
+        throwsSdlc(() => runSdlc(['retry', N, RUN, 'network'], { gh, log: () => {} }));
+        assert.equal(gh.calls.some((c) => c[1] === 'comment'), false);
+      });
+    });
+
+    describe('gate / heal / lanes / claim / cycle-prep', () => {
+      const SNAP_KEY = 'issue list --state open --json number,labels,updatedAt --limit 200';
+      const gateFixture = (lockAgeMs, comments, extra = {}) => ({
+        [SNAP_KEY]: JSON.stringify([
+          { number: 7, labels: [{ name: 'stage:build' }, { name: WIP_LABEL }], updatedAt: ago(lockAgeMs) },
+        ]),
+        [timelineKey(7)]: JSON.stringify([
+          { event: 'labeled', label: { name: WIP_LABEL }, created_at: ago(lockAgeMs) },
+        ]),
+        [commentsKey(7)]: JSON.stringify(comments),
+        [labelsKey(7)]: `stage:build\n${WIP_LABEL}\n`,
+        ...extra,
+      });
+      const retryAtPending = () => iso(Date.now() + 20 * 60000);
+      const heldPending = () => [claimC(RUN, ago(5 * 3600000)), schedC(1, ago(10 * 60000), retryAtPending())];
+      const heldDue = () => [claimC(RUN, ago(3600000)), schedC(1, ago(40 * 60000), ago(10 * 60000))];
+
+      it('gate: a pending hold prints RETRY and is never reaped, at any lock age', () => {
+        const comments = heldPending();
+        const gh = fakeExec(gateFixture(5 * 3600000, comments));
+        const logs = [];
+        runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+        const until = parseRetryRecords(comments)[0].retryAt;
+        assert.deepEqual(logs, [
+          `gate: RETRY #7 (lock 5h0m) — transient-failure retry hold, attempt 1 of 4 (network), `
+            + `until ${until}; ineligible this cycle. owner unknown`,
+        ]);
+        assert.deepEqual(writesOf62(gh.calls), []);
+      });
+
+      it('gate --reap: a due hold is released, comment first, after a fresh re-read', () => {
+        const gh = fakeExec(gateFixture(3600000, heldDue()));
+        const logs = [];
+        runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(writesOf62(gh.calls), [
+          ['issue', 'comment', '7', '--body', retryDueComment({ attempt: 1, max: 4, cls: 'network' })],
+          ['issue', 'edit', '7', '--remove-label', WIP_LABEL],
+        ]);
+        assert.match(logs[0], /^gate: RETRY-DUE #7 — retry hold due since \S+Z \(attempt 1 of 4, network\)$/);
+        assert.ok(logs.includes(`  retry released: removed ${WIP_LABEL} from #7 (attempt 1 of 4 due)`), logs.join('\n'));
+        assert.equal(gh.calls.filter((c) => c.join(' ') === labelsKey(7)).length, 1);
+        assert.equal(gh.calls.filter((c) => c.join(' ') === commentsKey(7)).length, 2);
+        // Without --reap: reported, nothing written.
+        const dry = fakeExec(gateFixture(3600000, heldDue()));
+        runSdlc(['gate'], { gh: dry, log: () => {} });
+        assert.deepEqual(writesOf62(dry.calls), []);
+      });
+
+      it('gate --reap: a due release is skipped when the fresh re-read shows a claim or no wip', () => {
+        const due = heldDue();
+        const claimed = [...due, claimC('run-next', ago(1000))];
+        let gh = seqExec(gateFixture(3600000, due), commentsKey(7),
+          [JSON.stringify(due), JSON.stringify(claimed)]);
+        let logs = [];
+        runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(writesOf62(gh.calls), []);
+        assert.ok(logs.some((l) => /^ {2}retry release skipped — /.test(l)), logs.join('\n'));
+        gh = fakeExec(gateFixture(3600000, due, { [labelsKey(7)]: 'stage:build\n' }));
+        logs = [];
+        runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(writesOf62(gh.calls), []);
+        assert.ok(logs.some((l) => /^ {2}retry release skipped — /.test(l)), logs.join('\n'));
+      });
+
+      it('gate --reap: a stale lock whose fresh re-read shows a pending hold is not reaped', () => {
+        const stale = [claimC(RUN, ago(3 * 3600000))];
+        const held = [...stale, schedC(1, ago(1000), retryAtPending())];
+        const gh = seqExec(gateFixture(3 * 3600000, stale), commentsKey(7),
+          [JSON.stringify(stale), JSON.stringify(held)]);
+        const logs = [];
+        runSdlc(['gate', '--reap'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(writesOf62(gh.calls), []);
+        assert.ok(logs.some((l) => /^ {2}reap skipped — retry hold until \S+Z$/.test(l)), logs.join('\n'));
+      });
+
+      it('gate: a lock without a hold reads its comments once, as before', () => {
+        const gh = fakeExec(gateFixture(5 * 60000, [claimC(RUN, ago(5 * 60000))]));
+        const logs = [];
+        runSdlc(['gate'], { gh, log: (m) => logs.push(m) });
+        assert.deepEqual(logs, [`gate: LIVE #7 (5m) — worker running; ineligible this cycle. owner ${RUN}`]);
+        assert.equal(gh.calls.filter((c) => c.join(' ') === commentsKey(7)).length, 1);
+      });
+
+      it('heal: a hold is a RETRY HOLD line, not STALLED, with no extra read', () => {
+        const LANE_KEY = 'issue list --state open --json number,labels --limit 200';
+        for (const [comments, tail] of [
+          [heldPending(), (r) => `not before ${r}; not a stalled worker. owner unknown`],
+          [heldDue(), () => 'due; Step 0 releases it. owner unknown'],
+        ]) {
+          const gh = fakeExec({
+            [LANE_KEY]: JSON.stringify([{ number: 7, labels: [{ name: 'stage:build' }, { name: WIP_LABEL }] }]),
+            [timelineKey(7)]: '[]',
+            [commentsKey(7)]: JSON.stringify(comments),
+          });
+          const logs = [];
+          runSdlc(['heal', 'build'], { gh, log: (m) => logs.push(m) });
+          const r = parseRetryRecords(comments)[0].retryAt;
+          assert.deepEqual(logs, [
+            `heal: #7 (build) RETRY HOLD — transient-failure retry 1 of 4 ${tail(r)}`,
+          ]);
+          assert.equal(gh.calls.filter((c) => c.join(' ') === commentsKey(7)).length, 1);
+        }
+      });
+
+      const lanesGh = (comments, fail = false) => {
+        const responses = {
+          'issue list --state open --json number,labels,createdAt,title --limit 200': JSON.stringify([
+            { number: 7, createdAt: '2026-07-01T00:00:00Z', labels: [{ name: 'stage:build' }, { name: WIP_LABEL }] },
+          ]),
+          [graphqlKey('OPEN')]: graphqlPage([{ number: 7 }]),
+          [commentsKey(7)]: JSON.stringify(comments),
+        };
+        return fail ? failingOn(responses, commentsKey(7)) : fakeExec(responses);
+      };
+
+      it('lanes: a held lock is counted under retry and listed; a failed read counts wip', () => {
+        const comments = heldPending();
+        const r = parseRetryRecords(comments)[0].retryAt;
+        let logs = [];
+        runSdlc(['lanes'], { gh: lanesGh(comments), log: (m) => logs.push(m) });
+        assert.ok(logs.includes('build: depth 1, eligible — (retry 1)'), logs.join('\n'));
+        assert.ok(logs.includes(`retry hold (transient failure): #7 until ${r} (attempt 1 of 4)`), logs.join('\n'));
+        logs = [];
+        runSdlc(['lanes'], { gh: lanesGh(heldDue()), log: (m) => logs.push(m) });
+        assert.ok(logs.includes('retry hold (transient failure): #7 due (attempt 1 of 4)'), logs.join('\n'));
+        logs = [];
+        runSdlc(['lanes'], { gh: lanesGh(comments, true), log: (m) => logs.push(m) });
+        assert.ok(logs.includes('build: depth 1, eligible — (wip 1)'), logs.join('\n'));
+        assert.equal(logs.some((l) => l.startsWith('retry hold')), false);
+      });
+
+      it('explicit claim: refused in a pending hold with no write; proceeds when due or unreadable', () => {
+        const base = (comments) => ({
+          [issueTrustKey(N)]: issueTrust(70, { labels: ['stage:build', WIP_LABEL] }),
+          [timelineKey(N)]: '[]',
+          [commentsKey(N)]: JSON.stringify(comments),
+        });
+        let gh = fakeExec(base(heldPending()));
+        throwsSdlc(() => runSdlc(['claim', N, 'run-x', 'build'], { gh, git: fakeExec(), log: () => {} }),
+          /^claim refused: #70 is in a transient-failure retry hold until \S+Z \(attempt 1 of 4, network\)$/);
+        assert.deepEqual(writesOf62(gh.calls), []);
+        for (gh of [fakeExec(base(heldDue())), failingOn(base(heldPending()), commentsKey(N))]) {
+          runSdlc(['claim', N, 'run-x', 'build'], { gh, git: fakeExec(), log: () => {} });
+          assert.equal(writesOf62(gh.calls).length, 2);
+        }
+      });
+
+      it('cycle-prep: a locked issue\'s comments are read once across lanes and gate', () => {
+        const root = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-retry-test-'));
+        fs.mkdirSync(path.join(root, '.git'));
+        try {
+          const lockIso = ago(30 * 60000);
+          const gh = fakeExec({
+            'issue list --state open --json number,labels,createdAt,title --limit 200': JSON.stringify([
+              { number: 7, createdAt: '2026-07-01T00:00:00Z', labels: [{ name: 'stage:build' }, { name: WIP_LABEL }] },
+            ]),
+            'issue list --state open --json number,labels,updatedAt --limit 200': JSON.stringify([
+              { number: 7, labels: [{ name: 'stage:build' }, { name: WIP_LABEL }], updatedAt: lockIso },
+            ]),
+            [graphqlKey('OPEN')]: graphqlPage([{ number: 7 }]),
+            [graphqlKey('CLOSED')]: graphqlPage([]),
+            [timelineKey(7)]: JSON.stringify([{ event: 'labeled', label: { name: WIP_LABEL }, created_at: lockIso }]),
+            [commentsKey(7)]: JSON.stringify(heldPending()),
+            'pr list --state open --json number,title,headRefName,mergeable,reviewDecision,isDraft': '[]',
+            [conflictListKey]: '[]',
+          });
+          const git = fakeExec({
+            'rev-parse --path-format=absolute --git-common-dir': `${path.join(root, '.git')}\n`,
+            [MAIN_PROBE]: `${path.join(root, '.git')}\n${root}\n`,
+            'rev-parse --abbrev-ref HEAD': `${DEFAULT_BRANCH}\n`,
+            'worktree list --porcelain': '',
+          });
+          const logs = [];
+          runSdlc(['cycle-prep'], { gh, git, log: (m) => logs.push(m), root });
+          assert.ok(logs.some((l) => l.startsWith('gate: RETRY #7')), logs.join('\n'));
+          assert.ok(logs.includes('build: depth 1, eligible — (retry 1)'), logs.join('\n'));
+          assert.equal(gh.calls.filter((c) => c.join(' ') === commentsKey(7)).length, 1);
+        } finally {
+          fs.rmSync(root, { recursive: true, force: true });
+        }
+      });
+    });
+  });
 });
