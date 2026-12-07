@@ -66,6 +66,7 @@ import {
   worktreeRootFor,
   issueWorktreePath,
   planWorktreeSweep,
+  classifyIssueForSweep,
   isLandedByAncestry,
   unlinkWorktreeRootLinks,
   linkWorktreeNodeModules,
@@ -2841,6 +2842,67 @@ describe('worktree-sweep helpers', () => {
     assert.deepEqual(leave, []);
   });
 
+  const WIP_REASON = 'in use (issue open with sdlc:wip — live claim)';
+  const UNKNOWN_REASON = 'issue state unreadable — not provably done';
+
+  it('classifyIssueForSweep maps the issue read to closed / wip / unknown (#113)', () => {
+    const none = { issueClosed: false, issueWip: false, issueUnknown: false };
+    const closed = { ...none, issueClosed: true };
+    const wip = { ...none, issueWip: true };
+    const unknown = { ...none, issueUnknown: true };
+    const cases = [
+      ['{"state":"CLOSED","labels":[{"name":"sdlc:wip"}]}', closed],
+      ['{"state":"OPEN","labels":[{"name":"sdlc:wip"}]}', wip],
+      ['{"state":"OPEN","labels":["sdlc:wip"]}', wip],
+      ['{"state":"OPEN","labels":[]}', none],
+      ['{"state":"OPEN","labels":[{"name":"bug"}]}', none],
+      ['{"state":"OPEN"}', unknown],
+      ['{"state":"OPEN","labels":null}', unknown],
+      ['{"state":"OPEN","labels":"sdlc:wip"}', unknown],
+      ['{"state":"MERGED","labels":[]}', unknown],
+      ['{"state":"open","labels":[]}', unknown],
+      ['{"labels":[]}', unknown],
+      [null, unknown],
+      ['', unknown],
+      ['not json', unknown],
+      ['null', unknown],
+    ];
+    for (const [raw, expected] of cases) {
+      const got = classifyIssueForSweep(raw);
+      assert.deepEqual(got, expected, String(raw));
+      assert.ok(Object.values(got).filter(Boolean).length <= 1, String(raw));
+    }
+  });
+
+  it('planWorktreeSweep leaves a wip tree whatever the branch looks like (#113)', () => {
+    const base = { path: 'w', branch: 'feat/7', issue: 7, issueClosed: false, issueWip: true };
+    const { remove, leave } = planWorktreeSweep([
+      { ...base, clean: true, branchGone: true },
+      { ...base, issue: 8, clean: true, branchGone: false },
+      { ...base, issue: 9, clean: false, branchGone: true },
+    ]);
+    assert.deepEqual(remove, []);
+    assert.deepEqual(leave.map((t) => t.issue), [7, 8, 9]);
+    for (const t of leave) assert.equal(t.reason, WIP_REASON);
+  });
+
+  it('planWorktreeSweep leaves an unreadable-issue tree even with its branch gone (#113)', () => {
+    const { remove, leave } = planWorktreeSweep([
+      { path: 'u', branch: 'feat/6', issue: 6, clean: true, branchGone: true, issueClosed: false, issueUnknown: true },
+    ]);
+    assert.deepEqual(remove, []);
+    assert.equal(leave.length, 1);
+    assert.equal(leave[0].reason, UNKNOWN_REASON);
+  });
+
+  it('planWorktreeSweep still removes a detached tree whose issue is closed (#113)', () => {
+    const { remove, leave } = planWorktreeSweep([
+      { path: 'd', branch: null, issue: 4, clean: true, branchGone: true, issueClosed: true },
+    ]);
+    assert.deepEqual(remove.map((t) => t.issue), [4]);
+    assert.deepEqual(leave, []);
+  });
+
   it('isLandedByAncestry counts ancestry only for a pushed branch (#101)', () => {
     const b = 'feat/7-x';
     const cases = [
@@ -3242,8 +3304,8 @@ describe('runSdlc worktree-sweep', () => {
     const gh = exec({
       'pr list --head feat/500 --state merged --json number': '[]',
       'pr list --head feat/641 --state merged --json number': '[]',
-      'issue view 500 --json state': '{"state":"CLOSED"}',
-      'issue view 641 --json state': '{"state":"OPEN"}',
+      'issue view 500 --json state,labels': '{"state":"CLOSED"}',
+      'issue view 641 --json state,labels': '{"state":"OPEN","labels":[]}',
     });
     const logs = [];
     runSdlc(['worktree-sweep', '--apply'], { git, gh, log: (m) => logs.push(m), root: '/x/example-repo' });
@@ -3268,8 +3330,8 @@ describe('runSdlc worktree-sweep', () => {
     const gh = exec({
       'pr list --head feat/500 --state merged --json number': '[]',
       'pr list --head feat/641 --state merged --json number': '[]',
-      'issue view 500 --json state': '{"state":"CLOSED"}',
-      'issue view 641 --json state': '{"state":"OPEN"}',
+      'issue view 500 --json state,labels': '{"state":"CLOSED"}',
+      'issue view 641 --json state,labels': '{"state":"OPEN","labels":[]}',
     });
     const logs = [];
     runSdlc(['worktree-sweep'], { git, gh, log: (m) => logs.push(m), root: '/x/example-repo' });
@@ -3304,7 +3366,7 @@ describe('runSdlc worktree-sweep', () => {
       );
       const gh = exec({
         'pr list --head feat/500 --state merged --json number': '[]',
-        'issue view 500 --json state': '{"state":"CLOSED"}',
+        'issue view 500 --json state,labels': '{"state":"CLOSED"}',
       });
       const logs = [];
       runSdlc(['worktree-sweep', '--apply'], {
@@ -3338,8 +3400,8 @@ describe('runSdlc worktree-sweep', () => {
     const gh = exec({
       'pr list --head feat/500 --state merged --json number': '[]',
       'pr list --head feat/641 --state merged --json number': '[]',
-      'issue view 500 --json state': '{"state":"CLOSED"}',
-      'issue view 641 --json state': '{"state":"CLOSED"}',
+      'issue view 500 --json state,labels': '{"state":"CLOSED"}',
+      'issue view 641 --json state,labels': '{"state":"CLOSED"}',
     });
     const logs = [];
     // statSize reports content → not a stray → dirty → left.
@@ -3370,18 +3432,29 @@ describe('runSdlc worktree-sweep', () => {
     const REMOTE_REF = 'show-ref --verify --quiet refs/remotes/origin/feat/641';
     const UPSTREAM = 'for-each-ref --format=%(upstream) refs/heads/feat/641';
 
-    function sweep({ responses = {}, throwKeys = [], prs = '[]', state = 'OPEN' } = {}) {
+    function sweep({
+      responses = {},
+      throwKeys = [],
+      prs = '[]',
+      state = 'OPEN',
+      labels = [],
+      ghThrowKeys = [],
+      issueRaw,
+    } = {}) {
       const git = exec({ 'worktree list --porcelain': one, ...responses }, throwKeys);
-      const gh = exec({
-        'pr list --head feat/641 --state merged --json number': prs,
-        'issue view 641 --json state': JSON.stringify({ state }),
-      });
+      const gh = exec(
+        {
+          'pr list --head feat/641 --state merged --json number': prs,
+          'issue view 641 --json state,labels': issueRaw ?? JSON.stringify({ state, labels }),
+        },
+        ghThrowKeys,
+      );
       const logs = [];
       runSdlc(['worktree-sweep', '--apply'], { git, gh, log: (m) => logs.push(m), root: '/x/example-repo' });
       const removed = git.calls.some(
         (c) => c[0] === 'worktree' && c[1] === 'remove' && c[2] === '/x/example-repo-wt/641',
       );
-      return { out: logs.join('\n'), removed };
+      return { out: logs.join('\n'), removed, gh };
     }
 
     it('leaves a clean commit-less tree for an open issue (upstream origin/<DEFAULT_BRANCH>)', () => {
@@ -3447,6 +3520,37 @@ describe('runSdlc worktree-sweep', () => {
       assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — dirty/);
       assert.equal(removed, false);
     });
+
+    // #113: a pushed branch with no commits of its own looks landed by ancestry;
+    // a live sdlc:wip claim on the open issue must still keep its tree.
+    it('leaves a pushed zero-commit tree whose issue is open with sdlc:wip (#113)', () => {
+      const { out, removed, gh } = sweep({ labels: [{ name: 'sdlc:wip' }] });
+      assert.match(
+        out,
+        /LEAVE \/x\/example-repo-wt\/641 \(#641\) — in use \(issue open with sdlc:wip — live claim\)/,
+      );
+      assert.equal(removed, false);
+      const reads = gh.calls.filter((c) => c[0] === 'issue' && c[1] === 'view' && c[2] === '641');
+      assert.deepEqual(reads, [['issue', 'view', '641', '--json', 'state,labels']]);
+    });
+
+    it('leaves a branch-gone tree whose issue read throws (#113)', () => {
+      const { out, removed } = sweep({
+        throwKeys: ['show-ref --verify --quiet refs/heads/feat/641'],
+        ghThrowKeys: ['issue view 641 --json state,labels'],
+      });
+      assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — issue state unreadable — not provably done/);
+      assert.equal(removed, false);
+    });
+
+    it('leaves a branch-gone tree whose issue read is not JSON (#113)', () => {
+      const { out, removed } = sweep({
+        throwKeys: ['show-ref --verify --quiet refs/heads/feat/641'],
+        issueRaw: 'not json',
+      });
+      assert.match(out, /LEAVE \/x\/example-repo-wt\/641 \(#641\) — issue state unreadable — not provably done/);
+      assert.equal(removed, false);
+    });
   });
 
   it('run from inside an issue worktree, resolves the same root via the main checkout', () => {
@@ -3460,8 +3564,8 @@ describe('runSdlc worktree-sweep', () => {
     const gh = exec({
       'pr list --head feat/500 --state merged --json number': '[]',
       'pr list --head feat/641 --state merged --json number': '[]',
-      'issue view 500 --json state': '{"state":"CLOSED"}',
-      'issue view 641 --json state': '{"state":"OPEN"}',
+      'issue view 500 --json state,labels': '{"state":"CLOSED"}',
+      'issue view 641 --json state,labels': '{"state":"OPEN","labels":[]}',
     });
     const logs = [];
     // `root` is issue 641's worktree; basename(root) would have been "641".
@@ -3482,8 +3586,8 @@ describe('runSdlc worktree-sweep', () => {
     for (const { name, responses, throwKeys } of BAD_COMMON_DIRS) {
       const git = exec({ 'worktree list --porcelain': porcelain, ...responses }, throwKeys);
       const gh = exec({
-        'issue view 500 --json state': '{"state":"CLOSED"}',
-        'issue view 641 --json state': '{"state":"CLOSED"}',
+        'issue view 500 --json state,labels': '{"state":"CLOSED"}',
+        'issue view 641 --json state,labels': '{"state":"CLOSED"}',
       });
       const logs = [];
       runSdlc(['worktree-sweep', '--apply'], {

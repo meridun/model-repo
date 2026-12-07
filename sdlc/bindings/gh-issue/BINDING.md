@@ -213,7 +213,12 @@ deletes a branch whose case-folded name matches a branch checked out in any work
 current branch, or the default or prod branch. When the list can't be read it prunes nothing
 (`pruned: skipped (worktree list unavailable — …)`). `sdlc worktree-sweep` considers a worktree
 only when its resolved path is exactly `<WORKTREE_ROOT>/<N>` with `<N>` canonical (parent is the root itself, never the main
-checkout), compared case-insensitively on Windows and exactly elsewhere.
+checkout), compared case-insensitively on Windows and exactly elsewhere. It reads each tree's
+issue once (`gh issue view <N> --json state,labels`). Whatever the tree's branch looks like, it
+leaves the tree when the issue is open with `sdlc:wip` (`in use (issue open with sdlc:wip — live
+claim)`): a live claim always wins, and a stale lock was already reaped by `gate --reap` earlier
+in the same `cycle-prep`. It also leaves the tree when the read fails or is malformed (`issue
+state unreadable — not provably done`). A closed issue is done whatever its labels say.
 
 ## 9. Operation table
 
