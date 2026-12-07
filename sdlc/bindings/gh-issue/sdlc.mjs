@@ -578,6 +578,23 @@ export const WIP_STALE_MS = 2 * 60 * 60 * 1000;
 export const NO_PROGRESS_CONTINUE_LIMIT = 2;
 export const REPEATED_CLASS_LIMIT = 3;
 export const PING_PONG_CYCLES = 3;
+
+/**
+ * Transient-failure retry backoff (#30), read by `retryDelayMs`, `planRetry`
+ * and `retryHold`. Adapt like the thresholds above. Attempt `k` waits
+ * `min(RETRY_BASE_MS * 2^(k-1), RETRY_CAP_MS)`; the stall after
+ * `RETRY_MAX_ATTEMPTS` scheduled attempts parks instead.
+ *   RETRY_BASE_MS        first attempt's delay (30 min)
+ *   RETRY_CAP_MS         the longest delay, and the bound on a valid hold (4 h)
+ *   RETRY_MAX_ATTEMPTS   scheduled attempts before the limit park (4)
+ *   RETRY_SKEW_MS        clock tolerance on a hold's validity bound (5 min)
+ */
+export const RETRY_BASE_MS = 30 * 60 * 1000;
+export const RETRY_CAP_MS = 4 * 60 * 60 * 1000;
+export const RETRY_MAX_ATTEMPTS = 4;
+export const RETRY_SKEW_MS = 5 * 60 * 1000;
+/** The closed list of transient failure classes `sdlc retry` accepts (#30). */
+export const TRANSIENT_CLASSES = Object.freeze(['rate-limit', 'host-outage', 'network']);
 /** A failure class: a kebab-case category name, at most 40 characters. */
 export const FAILURE_CLASS_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const FAILURE_CLASS_MAX = 40;
@@ -613,13 +630,21 @@ export function priorityRank(labelNames) {
  * Locking is per-issue: a fresh lock means a LIVE worker — that one issue is
  * simply ineligible this cycle; it never aborts the run. A stale lock
  * (at/over the threshold) is a dead worker → REAP that item only.
+ *
+ * An item may carry `hold`, a `retryHold` result (#30): a pending hold goes to
+ * `retry` and is never reaped whatever its age; a due hold goes to `due`, for
+ * the gate to release. Items without a hold split by age as before.
+ * `decision` is `reap` when `reap` or `due` is non-empty.
  */
 export function planGate(wipItems, thresholdMs = WIP_STALE_MS) {
   const items = wipItems ?? [];
-  const live = items.filter((i) => i.ageMs < thresholdMs);
-  const reap = items.filter((i) => i.ageMs >= thresholdMs);
-  const decision = items.length === 0 ? 'clear' : reap.length > 0 ? 'reap' : 'live';
-  return { decision, live, reap };
+  const retry = items.filter((i) => i.hold && !i.hold.due);
+  const due = items.filter((i) => i.hold?.due === true);
+  const rest = items.filter((i) => !i.hold);
+  const live = rest.filter((i) => i.ageMs < thresholdMs);
+  const reap = rest.filter((i) => i.ageMs >= thresholdMs);
+  const decision = items.length === 0 ? 'clear' : reap.length > 0 || due.length > 0 ? 'reap' : 'live';
+  return { decision, live, reap, retry, due };
 }
 
 /**
@@ -687,10 +712,12 @@ export function liveClaimOwner(comments, boundaryIso = null) {
  * `sdlc:emit …` is the protocol marker posted by `sdlc emit`; the bare
  * ADVANCE/BOUNCE/PARK/CONTINUE prefixes are legacy hand-posted outcomes kept for
  * issues whose history predates the emit command; `sdlc-dispatch: reaped` and
- * `sdlc-dispatch: released` are the dispatcher's reap and owner-scoped release.
+ * `sdlc-dispatch: released` are the dispatcher's reap and owner-scoped release;
+ * `sdlc-dispatch: retry ` covers the retry schedule, retry-due and retry-limit
+ * comments (#30), so a retried worker's late `emit` is refused.
  */
 const CLAIM_SETTLE =
-  /^(sdlc:emit\s|ADVANCE|BOUNCE|PARK|CONTINUE|sdlc-dispatch: reaped|sdlc-dispatch: released)/;
+  /^(sdlc:emit\s|ADVANCE|BOUNCE|PARK|CONTINUE|sdlc-dispatch: reaped|sdlc-dispatch: released|sdlc-dispatch: retry )/;
 
 /**
  * A claim's whole body after `markClaimSuperseded` edited it — exactly
@@ -1115,6 +1142,175 @@ export function parseOutcomeRecords(comments) {
   return records;
 }
 
+// --- Transient-failure retry (#30) --------------------------------------------------
+
+/** True only for an exact member of `TRANSIENT_CLASSES` (case-sensitive). Pure. */
+export function isTransientClass(slug) {
+  return typeof slug === 'string' && TRANSIENT_CLASSES.includes(slug);
+}
+
+/**
+ * The backoff delay for attempt `attempt` (1-based):
+ * `min(base * 2^(attempt-1), cap)`, or null unless `attempt` is a positive safe
+ * integer. Pure.
+ */
+export function retryDelayMs(attempt, { base = RETRY_BASE_MS, cap = RETRY_CAP_MS } = {}) {
+  if (!Number.isSafeInteger(attempt) || attempt < 1) return null;
+  // Clamp the exponent so a huge attempt never overflows to Infinity.
+  return Math.min(base * 2 ** Math.min(attempt - 1, 52), cap);
+}
+
+/** A retry schedule record's first line; `(\S+)` is the settled claim's run-id. */
+const RETRY_SCHEDULED = /^sdlc-dispatch: retry scheduled — claim by (\S+) settled;/;
+/** An attribute line directly under a schedule record's first line. */
+const RETRY_ATTR = /^sdlc:(retry-attempt|retry-at|class) (\S+)$/;
+/** A CLI-written retry-at: ISO-8601 UTC with `Z`. */
+const RETRY_ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/;
+
+/** A retry-at value as a canonical ISO string, or null when malformed. Pure. */
+function parseRetryAt(value) {
+  if (!RETRY_ISO.test(value ?? '')) return null;
+  const ms = Date.parse(value);
+  return Number.isNaN(ms) ? null : new Date(ms).toISOString();
+}
+
+/**
+ * The trusted retry schedule records since the newest reset point (#30),
+ * chronological: `[{ runId, attempt, retryAt, cls, createdAt }]`, or null when
+ * `comments` is not an array (unreadable).
+ *
+ * Reset points are any trusted `sdlc:emit` outcome record (a pass that emitted
+ * ended normally) and any trusted dispatcher park comment (`DISPATCH_PARK`,
+ * which includes the retry limit park): lifting a park restarts the count.
+ * A record is a trusted comment whose first line starts
+ * `sdlc-dispatch: retry scheduled`; its attributes are read only from the
+ * contiguous lines directly under it, first occurrence wins, so a quoted copy
+ * is never read. A malformed field is null but the record still counts, so a
+ * malformed record can never suppress the limit park. Pure.
+ */
+export function parseRetryRecords(comments) {
+  if (!Array.isArray(comments)) return null;
+  let records = [];
+  for (const c of comments.filter(isTrustedComment)) {
+    const lines = String(c?.body ?? '').split(/\r?\n/);
+    if (OUTCOME_MARKER.test(lines[0]) || DISPATCH_PARK.test(lines[0])) {
+      records = [];
+      continue;
+    }
+    const m = lines[0].match(RETRY_SCHEDULED);
+    if (!m) continue;
+    const attrs = {};
+    for (const line of lines.slice(1)) {
+      const a = line.match(RETRY_ATTR);
+      if (!a) break;
+      if (!(a[1] in attrs)) attrs[a[1]] = a[2];
+    }
+    const attempt = /^[1-9]\d{0,5}$/.test(attrs['retry-attempt'] ?? '')
+      ? Number(attrs['retry-attempt']) : null;
+    records.push({
+      runId: formatOwner(m[1]),
+      attempt,
+      retryAt: parseRetryAt(attrs['retry-at']),
+      cls: isTransientClass(attrs.class) ? attrs.class : null,
+      createdAt: c.createdAt ?? null,
+    });
+  }
+  return records;
+}
+
+/**
+ * What `sdlc retry` does for one transient stall (#30), from the issue's
+ * comments and the current time: `{ action: 'schedule', attempt, retryAt,
+ * delayMs }` for the next attempt, or `{ action: 'park', attempts, runIds }`
+ * once `max` attempts are already recorded since the last reset. Throws
+ * SdlcError on unreadable input (fail closed: no retry, the caller takes
+ * today's path). Pure.
+ */
+export function planRetry(comments, nowMs, limits = {}) {
+  const max = limits.max ?? RETRY_MAX_ATTEMPTS;
+  const records = parseRetryRecords(comments);
+  if (records === null) throw new SdlcError('retry: the issue comments are unreadable');
+  if (records.length >= max) {
+    return { action: 'park', attempts: records.length, runIds: records.map((r) => r.runId) };
+  }
+  const attempt = records.length + 1;
+  const delayMs = retryDelayMs(attempt, limits);
+  return { action: 'schedule', attempt, retryAt: new Date(nowMs + delayMs).toISOString(), delayMs };
+}
+
+/**
+ * The retry hold on a locked issue (#30), or null. Walks trusted comments in
+ * order: a schedule record (`parseRetryRecords`' shape) after `boundaryIso`
+ * (the newest `sdlc:wip` unlabeled event) becomes the candidate; any later
+ * trusted settle comment that is not a schedule record (emit, legacy outcome,
+ * reap, release, retry due, retry limit) or any later trusted non-superseded
+ * `sdlc:claim` clears it. The candidate is a hold only when its retry-at
+ * parses and lies in `(createdAt, createdAt + cap + RETRY_SKEW_MS]`, so no
+ * record can pin a lock for longer than the cap. `due` is retry-at ≤ `nowMs`.
+ * Untrusted comments are ignored; a non-array is null. Pure.
+ */
+export function retryHold(comments, { boundaryIso = null, nowMs = Date.now(), cap = RETRY_CAP_MS } = {}) {
+  if (!Array.isArray(comments)) return null;
+  let cand = null;
+  for (const c of comments.filter(isTrustedComment)) {
+    const body = String(c?.body ?? '');
+    const first = body.split(/\r?\n/, 1)[0];
+    if (RETRY_SCHEDULED.test(first)) {
+      if (boundaryIso && (c.createdAt ?? '') <= boundaryIso) continue;
+      cand = parseRetryRecords([c])[0];
+      continue;
+    }
+    if (CLAIM_SETTLE.test(body)) {
+      cand = null;
+      continue;
+    }
+    if (/^sdlc:claim\s/.test(body) && !SUPERSEDED_CLAIM.test(body)) cand = null;
+  }
+  if (!cand || !cand.retryAt || !cand.createdAt) return null;
+  const created = Date.parse(cand.createdAt);
+  const retryAtMs = Date.parse(cand.retryAt);
+  if (Number.isNaN(created) || !(retryAtMs > created) || retryAtMs > created + cap + RETRY_SKEW_MS) {
+    return null;
+  }
+  return { ...cand, due: retryAtMs <= nowMs };
+}
+
+/**
+ * The retry schedule comment (#30): one fixed first line, then exactly the
+ * attribute lines `sdlc:retry-attempt`, `sdlc:retry-at`, `sdlc:class`, a blank
+ * line and one fixed sentence. Every value is CLI-validated before it gets
+ * here: `runId` passes `isValidRunId`, `cls` is a `TRANSIENT_CLASSES` member,
+ * `retryAt` is a CLI-generated ISO time. Pure.
+ */
+export function retryScheduleComment({ runId, cls, attempt, max, retryAt }) {
+  return [
+    `sdlc-dispatch: retry scheduled — claim by ${runId} settled; ${WIP_LABEL} kept as a retry hold `
+      + `(transient failure ${cls}, attempt ${attempt} of ${max}, not before ${retryAt}).`,
+    `sdlc:retry-attempt ${attempt}`,
+    `sdlc:retry-at ${retryAt}`,
+    `sdlc:class ${cls}`,
+    '',
+    'The gate releases the hold at its first cycle on or after that time; a human may end it '
+      + `early by removing ${WIP_LABEL}.`,
+  ].join('\n');
+}
+
+/** The one-line retry-due comment the gate posts as it releases a due hold (#30). Pure. */
+export function retryDueComment({ attempt, max, cls }) {
+  return `sdlc-dispatch: retry due — released the ${WIP_LABEL} retry hold (attempt ${attempt} of `
+    + `${max}, ${cls}). Item re-enters its lane. Its worktree is left in place for reuse.`;
+}
+
+/**
+ * The one-line retry limit park comment (#30). It ends `parked for human
+ * review`, so it is a `DISPATCH_PARK` boundary: lifting it resets the count. Pure.
+ */
+export function retryParkComment({ runId, cls, max, runIds }) {
+  return `sdlc-dispatch: retry limit reached — transient failure ${cls} after ${max} attempts `
+    + `(${(runIds ?? []).map(formatOwner).join(', ')}); claim by ${runId} settled; parked for `
+    + 'human review.';
+}
+
 /**
  * Progress-stall signals over an issue's comments (#26). Returns `null` when
  * the input is not an array (unavailable — never a trip), else
@@ -1301,6 +1497,7 @@ export function computeLanes(issues) {
     labels: (i.labels ?? []).map((l) => (typeof l === 'string' ? l : l.name)),
     blockers: openBlockers(i.blockedBy),
     trusted: isIssueTrusted(i),
+    retryHold: i.retryHold && typeof i.retryHold === 'object' ? i.retryHold : null,
   }));
 
   const lanes = {};
@@ -1308,8 +1505,9 @@ export function computeLanes(issues) {
     lanes[lane] = {
       depth: 0,
       eligible: [],
-      ineligible: { hold: 0, 'needs-human': 0, wip: 0, untrusted: 0, blocked: 0 },
+      ineligible: { hold: 0, 'needs-human': 0, retry: 0, wip: 0, untrusted: 0, blocked: 0 },
       blocked: [],
+      retry: [],
     };
   }
 
@@ -1362,10 +1560,17 @@ export function computeLanes(issues) {
         lanes[stage].eligible.push(issue);
       } else if (issue.labels.includes('sdlc:hold')) {
         // One bucket per ineligible issue so the breakdown sums to depth −
-        // eligible count. Precedence: hold › needs-human › wip › untrusted › blocked.
+        // eligible count. Precedence: hold › needs-human › retry › wip ›
+        // untrusted › blocked. `retry` is a lock that is a transient-failure
+        // retry hold (#30), not a live worker.
         lanes[stage].ineligible.hold += 1;
       } else if (issue.labels.includes('sdlc:needs-human')) {
         lanes[stage].ineligible['needs-human'] += 1;
+      } else if (locked && issue.retryHold) {
+        lanes[stage].ineligible.retry += 1;
+        lanes[stage].retry.push({
+          number: issue.number, retryAt: issue.retryHold.retryAt, due: issue.retryHold.due === true,
+        });
       } else if (locked) {
         lanes[stage].ineligible.wip += 1;
       } else if (!issue.trusted) {
@@ -1401,8 +1606,10 @@ export function computeLanes(issues) {
  * `verdict` one of:
  *   - `eligible`     — runnable in `lane`;
  *   - `ineligible`   — in `lane` but `reasons` (every one that applies, in the
- *                      computeLanes precedence order hold › needs-human › wip ›
- *                      untrusted › blocked; `blockers` lists the open native blockers);
+ *                      computeLanes precedence order hold › needs-human › retry|wip ›
+ *                      untrusted › blocked; `blockers` lists the open native blockers;
+ *                      with `retry` — a lock that is a retry hold (#30) — the
+ *                      object also carries `retryAt` and `due`);
  *   - `queued`       — sole stage is `queued`: a human gate, never runnable;
  *   - `no-stage`     — open but carries no stage label;
  *   - `multi-stage`  — `stages` lists the ≥2 stage labels (integrity violation);
@@ -1438,12 +1645,15 @@ export function focusLanes(issues, issueNumber) {
       const reasons = [];
       if (labels.includes('sdlc:hold')) reasons.push('hold');
       if (labels.includes('sdlc:needs-human')) reasons.push('needs-human');
-      if (labels.includes(WIP_LABEL)) reasons.push('wip');
+      const hold = labels.includes(WIP_LABEL) && raw.retryHold && typeof raw.retryHold === 'object'
+        ? raw.retryHold : null;
+      if (labels.includes(WIP_LABEL)) reasons.push(hold ? 'retry' : 'wip');
       if (!isIssueTrusted(raw)) reasons.push('untrusted');
       if (blockers.length) reasons.push('blocked');
       focus = reasons.length
         ? { number, verdict: 'ineligible', lane, reasons, blockers }
         : { number, verdict: 'eligible', lane };
+      if (hold) Object.assign(focus, { retryAt: hold.retryAt, due: hold.due === true });
     }
   }
   return { lanes, integrity, enrol, enrolSkipped, focus };
@@ -1460,9 +1670,11 @@ export function formatFocusLine(focus) {
     case 'eligible':
       return `${head} eligible in ${focus.lane}`;
     case 'ineligible': {
-      const why = focus.reasons.map((r) =>
-        r === 'blocked' ? `blocked by ${focus.blockers.map((n) => `#${n}`).join(', ')}` : r,
-      );
+      const why = focus.reasons.map((r) => {
+        if (r === 'blocked') return `blocked by ${focus.blockers.map((n) => `#${n}`).join(', ')}`;
+        if (r === 'retry') return focus.due ? 'retry due' : `retry until ${focus.retryAt}`;
+        return r;
+      });
       return `${head} ineligible in ${focus.lane} (${why.join(', ')})`;
     }
     case 'queued':
@@ -1483,11 +1695,11 @@ export function formatFocusLine(focus) {
  * the `ineligible` bucket counts a `computeLanes` lane carries. Pure.
  * Zero-count buckets are omitted; returns `''` when nothing is ineligible (a
  * fully-eligible lane, where depth == eligible count, prints unchanged). Bucket
- * order is fixed: hold, needs-human, wip, untrusted, blocked.
+ * order is fixed: hold, needs-human, retry, wip, untrusted, blocked.
  */
 export function laneIneligibilityBreakdown(lane) {
   const buckets = lane?.ineligible ?? {};
-  const parts = ['hold', 'needs-human', 'wip', 'untrusted', 'blocked']
+  const parts = ['hold', 'needs-human', 'retry', 'wip', 'untrusted', 'blocked']
     .filter((k) => (buckets[k] ?? 0) > 0)
     .map((k) => `${k} ${buckets[k]}`);
   return parts.length ? `(${parts.join(', ')})` : '';
