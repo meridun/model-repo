@@ -94,7 +94,7 @@ or debug code, or when the graph lacks detail or is stale (`docs/Development_Tok
 
 ## Token wrappers
 
-`vtk` (see `docs/Development_TokenTools.md`) is wired at the tool-call layer (`vtk hooks init`)
-and/or shell layer (`vtk install`): plain top-level `git`/`gh`/`npm`/`winget`/`choco`/`reg`
-(hook also `grep`/`ls`/`find`) are wrapped automatically. Never prefix `vtk` yourself — no
-double-wrapping. Pipes and chains run unwrapped by design; `vtk show <id>` recovers raw output.
+`vtk` (see `docs/Development_TokenTools.md`) is wired at the tool-call (`vtk hooks init`) and/or
+shell (`vtk install`) layer: plain top-level `git`/`gh`/`npm`/`winget`/`choco`/`reg` (hook also
+`grep`/`ls`/`find`) are wrapped. Never prefix `vtk` yourself. Pipes, chains, and all commands where
+`vtk` is not on `PATH` (or `vtk hooks verify` fails) run unwrapped; `vtk show <id>` shows raw output.
