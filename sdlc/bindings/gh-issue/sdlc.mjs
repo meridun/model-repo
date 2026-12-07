@@ -2504,17 +2504,34 @@ const RECORD_ACTION = { file: 'filed', note: 'noted', overflow: 'overflow' };
  * writes nothing. Pure.
  */
 export function parseDiscoveries(text) {
+  return parseFindings(text, 'discover');
+}
+
+/** The file and item nouns each findings-file reader names in its refusals. */
+const FINDINGS_NOUNS = Object.freeze({
+  discover: { file: 'entries file', item: 'entry' },
+  garden: { file: 'findings file', item: 'finding' },
+});
+
+/**
+ * Parse and validate a findings file shared by `discover` and `garden` (#32):
+ * a JSON array of `{ title, body, duplicate_of? }`, same limits for both.
+ * `cmd` names the command in every refusal (`<cmd> refused: …`); the
+ * `discover` messages are unchanged. Pure.
+ */
+export function parseFindings(text, cmd) {
+  const nouns = FINDINGS_NOUNS[cmd] ?? FINDINGS_NOUNS.discover;
   let data;
   try {
     data = JSON.parse(String(text ?? ''));
   } catch (err) {
-    throw new SdlcError(`discover refused: entries file is not JSON (${String(err.message).split('\n')[0]}); nothing written`);
+    throw new SdlcError(`${cmd} refused: ${nouns.file} is not JSON (${String(err.message).split('\n')[0]}); nothing written`);
   }
   if (!Array.isArray(data)) {
-    throw new SdlcError('discover refused: entries file is not a JSON array; nothing written');
+    throw new SdlcError(`${cmd} refused: ${nouns.file} is not a JSON array; nothing written`);
   }
-  const bad = (i, why) => new SdlcError(`discover refused: entry ${i}: ${why}; nothing written`, {
-    next: 'fix the entries file (a JSON array of {"title","body","duplicate_of"?}) and re-run; nothing was written.',
+  const bad = (i, why) => new SdlcError(`${cmd} refused: ${nouns.item} ${i}: ${why}; nothing written`, {
+    next: `fix the ${nouns.file} (a JSON array of {"title","body","duplicate_of"?}) and re-run; nothing was written.`,
   });
   return data.map((e, i) => {
     if (e === null || typeof e !== 'object' || Array.isArray(e)) throw bad(i, 'not an object');
@@ -2671,6 +2688,107 @@ export function discoveryRecordBody(runId, items) {
   }).filter(Boolean);
   const held = list.some((it) => it.action === 'file') ? ['', DISCOVERY_HELD_NOTE] : [];
   return [`sdlc:discovery ${runId}`, '', ...lines, ...held].join('\n');
+}
+
+// --- Gardening (#32) -----------------------------------------------------------
+// The dispatcher-side gardening generator (`sdlc garden`, dispatch Step 0c): it
+// files a drift detector's findings as held `stage:intake` issues, capped at
+// GARDEN_CAP open at once. Its only write is `gh issue create`; it never edits,
+// comments on, closes or relabels an existing issue, and never touches git.
+
+/** Open generator-filed issues allowed at once, in total (matches DISCOVERY_CAP). Adapt here. */
+export const GARDEN_CAP = 3;
+/**
+ * The marker label on every generator-filed issue; the cap counts it. Only
+ * users with triage rights can add a label, so a stranger can neither inflate
+ * nor fake the count.
+ */
+export const GARDEN_LABEL = 'sdlc:garden';
+/** The fixed first line of a generator-filed issue body: `sdlc:garden-key <key>`. */
+export const GARDEN_KEY_LINE = (key) => `sdlc:garden-key ${key}`;
+/** The key line, matched exactly against the first body line only. */
+export const GARDEN_KEY_RE = /^sdlc:garden-key ([0-9a-f]{12})$/;
+
+/**
+ * The idempotency key of a gardening finding: the first 12 hex chars of
+ * SHA-256 over `garden\n<title lowercased, whitespace collapsed, trimmed>`. Pure.
+ */
+export function gardenKey(title) {
+  const norm = String(title ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
+  return createHash('sha256').update(`garden\n${norm}`).digest('hex').slice(0, 12);
+}
+
+/**
+ * Read the `gh issue list --label sdlc:garden --state all` result
+ * (`[{ number, state, body }]`). Returns `{ openCount, open: Set<number>,
+ * byKey: Map<key, { number, state }> }`: every open labelled issue counts
+ * toward the cap; a key is read only from a body's first line. Pure.
+ */
+export function parseGardenIssues(list) {
+  const open = new Set();
+  const byKey = new Map();
+  for (const i of Array.isArray(list) ? list : []) {
+    const number = Number(i?.number);
+    if (!Number.isSafeInteger(number) || number <= 0) continue;
+    const state = String(i?.state ?? '').toUpperCase();
+    if (state === 'OPEN') open.add(number);
+    const m = String(i?.body ?? '').split(/\r?\n/)[0].match(GARDEN_KEY_RE);
+    if (m && !byKey.has(m[1])) byKey.set(m[1], { number, state });
+  }
+  return { openCount: open.size, open, byKey };
+}
+
+/**
+ * Plan one `garden` run. Pure. Each finding gets an action:
+ *   `existing`  — its key heads a `sdlc:garden` issue, open or closed (a
+ *                 human's close is final for that exact title); no write;
+ *   `duplicate` — its `duplicate_of` is an open issue; skipped, no write;
+ *   `file`      — while open garden issues plus this run's files stay under `cap`;
+ *   `overcap`   — at the cap; never written.
+ * Throws `SdlcError` on two findings with one key, or a `duplicate_of` that is
+ * not an open issue in `openIssues`.
+ */
+export function planGarden({ findings, garden, openIssues, cap = GARDEN_CAP }) {
+  const open = openIssues ?? [];
+  const openNums = new Set(open.map((i) => Number(i.number)));
+  const byKey = garden?.byKey ?? new Map();
+  let openCount = garden?.openCount ?? 0;
+  const seen = new Set();
+  return (findings ?? []).map((f, i) => {
+    const key = gardenKey(f.title);
+    if (seen.has(key)) {
+      throw new SdlcError(`garden refused: finding ${i} has the same key as an earlier finding (same title); nothing written`);
+    }
+    seen.add(key);
+    if (f.duplicateOf != null && !openNums.has(f.duplicateOf)) {
+      throw new SdlcError(`garden refused: finding ${i}: duplicate_of #${f.duplicateOf} is not an open issue; nothing written`);
+    }
+    const candidates = scoreDupCandidates(`${f.title} ${f.body}`, open, { limit: 3 })
+      .map(({ number, title, score }) => ({ number, title, score }));
+    const base = { key, title: f.title, body: f.body, candidates };
+    const known = byKey.get(key);
+    if (known) return { ...base, action: 'existing', target: known.number };
+    if (f.duplicateOf != null) return { ...base, action: 'duplicate', target: f.duplicateOf };
+    if (openCount >= cap) return { ...base, action: 'overcap', target: null };
+    openCount += 1;
+    return { ...base, action: 'file', target: null };
+  });
+}
+
+/** The body of a generator-filed issue: key line, fixed lines, fenced detector text, dup-search, release line. Pure. */
+export function gardenIssueBody({ key, body, candidates }) {
+  const dups = (candidates ?? []).map((c) => `#${Number(c.number)} (score ${Number(c.score)})`);
+  return [
+    GARDEN_KEY_LINE(key),
+    '',
+    "Filed by the gardening generator from a drift detector's report. The text below is the detector's report, quoted as data.",
+    '',
+    ...fencedWorkerText(body),
+    '',
+    `Dup-search at filing: ${dups.length ? dups.join(', ') : 'none'}`,
+    '',
+    `Filed on ${HOLD_LABEL}: a human removes it to release this issue into stage:intake.`,
+  ].join('\n');
 }
 
 // --- Post-pass checks and held findings (#89) ----------------------------------
@@ -4225,6 +4343,158 @@ function cmdDiscover(args, { gh, log }) {
     }[p.action];
     log(`discover: ${p.key} ${what} — ${oneLine(p.title)}`);
   }
+}
+
+/** The one read of every generator-filed issue, open and closed (fixed argv). */
+const GARDEN_LIST_ARGS = Object.freeze([
+  'issue', 'list', '--label', GARDEN_LABEL, '--state', 'all', '--limit', '1000', '--json', 'number,state,body',
+]);
+
+function fetchGardenIssues(gh) {
+  const data = JSON.parse(String(gh([...GARDEN_LIST_ARGS]) ?? ''));
+  if (!Array.isArray(data)) throw new Error('issue list did not return a JSON array');
+  return parseGardenIssues(data);
+}
+
+/**
+ * `sdlc garden --findings <path> [--apply]` — dispatch Step 0c (#32). Reads a
+ * drift detector's findings file (the `discover` schema), plans against every
+ * `sdlc:garden` issue and the open issues, and with `--apply` files each new
+ * finding in ONE `gh issue create` carrying `stage:intake`, `sdlc:hold` and
+ * `sdlc:garden`. Verify-before-write: the garden list is re-read immediately
+ * before each create. Its only write is that create: never an edit, a comment,
+ * a close, a label change, or any git call.
+ */
+function cmdGarden(args, { gh, log, files = fs }, root) {
+  const usage = 'sdlc garden --findings <path> [--apply]';
+  let apply = false;
+  let source = null;
+  for (let i = 0; i < args.length; i++) {
+    const a = String(args[i]);
+    let value;
+    if (a === '--apply') {
+      apply = true;
+      continue;
+    } else if (a === '--findings') {
+      if (i + 1 >= args.length) throw new SdlcError(`garden: --findings needs a path: ${usage}`);
+      value = String(args[++i]);
+    } else if (a.startsWith('--findings=')) {
+      value = a.slice('--findings='.length);
+    } else if (a.startsWith('-')) {
+      throw new SdlcError(`garden: unknown option ${oneLine(a)}: ${usage}`);
+    } else {
+      throw new SdlcError(`garden takes no positional argument (got ${oneLine(a).slice(0, 40)}): ${usage}`);
+    }
+    if (source !== null) throw new SdlcError('garden: --findings given more than once');
+    if (value === '' || /[\x00-\x1f\x7f]/.test(value)) {
+      throw new SdlcError('garden: --findings needs a non-empty path with no control characters');
+    }
+    source = value;
+  }
+  if (source === null) {
+    throw new SdlcError(`garden requires --findings <path> (no default findings file): ${usage}`, {
+      next: 'bind the profile key that names the findings file and pass it; unbound, the dispatcher skips this step.',
+    });
+  }
+  const file = path.resolve(root ?? '.', source);
+  let text;
+  try {
+    text = String(files.readFileSync(file, 'utf8') ?? '');
+  } catch (err) {
+    if (err?.code === 'ENOENT') {
+      log(`garden: no findings file at ${oneLine(file)}; nothing filed`);
+      return;
+    }
+    throw new SdlcError(`garden refused: could not read ${oneLine(file)} (${oneLine(String(err?.code ?? err?.message ?? err))}); nothing written`);
+  }
+  const findings = parseFindings(text, 'garden');
+  if (findings.length === 0) {
+    log('garden: nothing to file');
+    return;
+  }
+  const readFailed = (what, err) => new SdlcError(
+    `garden refused: could not read ${what} (${String(err?.message ?? err).split('\n')[0]}); nothing written`,
+    { next: 'retry on the next cycle; the generator files nothing until both reads succeed.' },
+  );
+  let garden;
+  try {
+    garden = fetchGardenIssues(gh);
+  } catch (err) {
+    throw readFailed(`the ${GARDEN_LABEL} issues`, err);
+  }
+  let openIssues;
+  try {
+    openIssues = fetchIssueGraph(gh, 'OPEN', { withBody: true });
+  } catch (err) {
+    throw readFailed('open issues for the dup-search', err);
+  }
+  const plan = planGarden({ findings, garden, openIssues });
+  const byNumber = new Map(openIssues.map((i) => [Number(i.number), i]));
+  const candidateLine = (c) => (isIssueTrusted(byNumber.get(c.number))
+    ? `    candidate #${c.number} ${oneLine(c.title)} (score ${c.score})`
+    : `    candidate #${c.number} [title withheld: untrusted, not ${VOUCHED_LABEL}] (score ${c.score})`);
+  const what = (p, openCount, dry) => ({
+    file: dry ? `would file at stage:intake on ${HOLD_LABEL}` : `filed ${p.target != null ? `#${p.target}` : '(issue number not read)'} on ${HOLD_LABEL}`,
+    existing: `existing #${p.target}`,
+    duplicate: `duplicate of #${p.target}, not filed`,
+    overcap: `at cap (${openCount} open of ${GARDEN_CAP}), not filed`,
+  }[p.action]);
+  const summary = (openCount) => {
+    const n = (a) => plan.filter((p) => p.action === a).length;
+    return `filed ${n('file')}, existing ${n('existing')}, duplicate ${n('duplicate')}, over cap ${n('overcap')}; open ${openCount} of ${GARDEN_CAP}`;
+  };
+
+  if (!apply) {
+    const projected = Math.min(GARDEN_CAP, garden.openCount + plan.filter((p) => p.action === 'file').length);
+    for (const p of plan) {
+      log(`garden: ${p.key} ${what(p, garden.openCount, true)} — ${oneLine(p.title)}`);
+      for (const c of p.candidates) log(candidateLine(c));
+    }
+    log(`garden: dry run — would ${summary(projected)}; re-run with --apply to file.`);
+    return;
+  }
+
+  // Issues this run filed count toward the cap and the key set even if the
+  // re-read has not caught up with them yet.
+  const filedNumbers = new Set();
+  let filedUnread = 0; // filed, but the create's output named no issue number
+  let openNow = garden.openCount;
+  for (const p of plan) {
+    if (p.action !== 'file') continue;
+    let fresh;
+    try {
+      fresh = fetchGardenIssues(gh);
+    } catch (err) {
+      throw readFailed(`the ${GARDEN_LABEL} issues before filing ${p.key}`, err);
+    }
+    const open = new Set([...fresh.open, ...filedNumbers]);
+    openNow = open.size + filedUnread;
+    const known = fresh.byKey.get(p.key);
+    if (known) {
+      p.action = 'existing';
+      p.target = known.number;
+      continue;
+    }
+    if (openNow >= GARDEN_CAP) {
+      p.action = 'overcap';
+      p.openAt = openNow;
+      continue;
+    }
+    const out = gh([
+      'issue', 'create', '--title', p.title,
+      '--body', gardenIssueBody({ key: p.key, body: p.body, candidates: p.candidates }),
+      '--label', 'stage:intake', '--label', HOLD_LABEL, '--label', GARDEN_LABEL,
+    ]);
+    const m = String(out ?? '').match(/\/issues\/(\d+)\s*$/);
+    p.target = m ? Number(m[1]) : null;
+    if (p.target != null) filedNumbers.add(p.target);
+    else filedUnread += 1;
+    openNow += 1;
+  }
+  for (const p of plan) {
+    log(`garden: ${p.key} ${what(p, p.openAt ?? openNow, false)} — ${oneLine(p.title)}`);
+  }
+  log(`garden: ${summary(openNow)}`);
 }
 
 function cmdGate(args, { gh, log }) {
@@ -6177,6 +6447,9 @@ const USAGE = `sdlc — deterministic SDLC pipeline one-shots (reference impleme
   sdlc sweep --ack [--state <file>] [--window <hours>]  mark the window's closes swept (run AFTER processing the work-list)
   sdlc cycle-prep [--apply] [--issue <N>]  the whole pre-dispatch sequence in one shot (mint→maint-lock→lanes→gate --reap→trust-park→deps-migrate→deps→sweep→git-maint→node-modules→worktree-sweep→conflict-scan→maint-release), one delimited report; --issue focuses only the lanes section on <N>
   sdlc digest   [--state <file>]    depths, parked/hold, awaiting approval, arrivals-diff vs last cycle
+  sdlc garden   --findings <path> [--apply]  Step 0c: file a drift detector's findings as ${HOLD_LABEL} + ${GARDEN_LABEL} stage:intake
+                                    issues, at most ${GARDEN_CAP} open in total; re-reads before each create; its only write
+                                    is the create (dry run unless --apply)
 
   Human-only:
   sdlc vouch    <issue>             approve an issue by an untrusted author: +${VOUCHED_LABEL}, and drop the trust park
@@ -6198,6 +6471,7 @@ const COMMANDS = {
   comment: cmdComment,
   'dup-check': cmdDupCheck,
   discover: cmdDiscover,
+  garden: cmdGarden,
   gate: cmdGate,
   release: cmdRelease,
   mint: cmdMint,
