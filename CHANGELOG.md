@@ -112,6 +112,14 @@ convention are in
 - The worktree sweep leaves a tree whose issue holds a live claim or can't be read (#113). A tree
   whose issue is open with `sdlc:wip` is left whatever its branch looks like, which closes the
   pushed-before-the-first-commit route, and so is one whose issue read fails or is malformed.
+- Spaced retry for transient failures (#30). A stalled worker whose failure the dispatcher
+  classifies as transient (`rate-limit`, `host-outage` or `network`, from the worker's new
+  optional `transient` result field or from the host's error) is no longer resumed once and
+  parked. A new optional op, `retry` (gh-issue: `sdlc retry <issue> <run-id> <class>`), records
+  a trusted retry-at that doubles per attempt (30 min, 1 h, 2 h, 4 h) and parks the issue at the
+  fifth stall. Until retry-at the item keeps `sdlc:wip` as a retry hold that the gate never
+  reaps, reports under a new `retry` ineligibility bucket, and releases once due. No new label.
+  Non-transient failures behave as before.
 
 ### Porting notes
 
@@ -129,6 +137,7 @@ convention are in
   Dispatcher conduct (#97): none.
   Issue branch names (#103): none.
   Worktree sweep live claim (#113): none.
+  Retry backoff (#30): none; new constants sit at the top of `sdlc.mjs`.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -169,6 +178,10 @@ convention are in
   its branch looks like, leave a worktree whose issue is open with `sdlc:wip` (no age check; this
   cycle's Step 0 reap already cleared a stale lock) or whose issue state can't be read. Workers
   are unchanged.
+  Retry backoff (#30): `dispatch.md` Step 0 never reaps a pending retry hold and releases a due
+  one; Step 4 gains a transient branch before the resume; the digest gains a `retries:` line.
+  The result block gains the optional `transient` field (`sdlc/README.md` STOP). Workers may
+  stop and report a transient failure instead of retrying in-pass.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -272,6 +285,12 @@ convention are in
   of removed. New export `classifyIssueForSweep`; `planWorktreeSweep` honours optional
   `issueWip` / `issueUnknown` fields. A fork test fake for `worktree-sweep` must answer the
   `state,labels` key.
+  Retry backoff (#30): new `sdlc retry <issue> <run-id> <class>`, and new optional op `retry` in
+  `sdlc/bindings/README.md` (ADO bindings: not supported). `gate` prints `RETRY` and `RETRY-DUE`
+  lines, `heal` prints `RETRY HOLD`, `lanes` and `cycle-prep` gain a `retry N` ineligibility
+  bucket and a retry line, an explicit `claim` refuses an issue in a pending hold, and `emit`'s
+  settle set gains `sdlc-dispatch: retry `. New exports include `planRetry`, `parseRetryRecords`
+  and `retryHold`. A fork test fake must answer one comments read per locked issue.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -327,6 +346,10 @@ convention are in
   `git branch -m <old> <new>` (and push the new name, deleting the old remote branch) before
   syncing. All-lower-case branches are unaffected.
   Worktree sweep live claim (#113): none.
+  Retry backoff (#30): not breaking; `retry` is optional and a binding without it keeps the
+  resume-once-then-park path. A fork with its own reaper must skip a pending retry hold (an
+  `sdlc:wip` lock with a trusted, pending retry record), or the reaper strips it. A fork that
+  ports the worker contract may emit the new optional `transient` result field.
 
 ## v0.1.0
 

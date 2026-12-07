@@ -166,6 +166,14 @@ with `repo` scope; on a failure the `lanes` / `cycle-prep` report says `deps: ed
 and that cycle degrades to the label-only gate rather than aborting. The same query carries each
 issue's author trust, so on that failure only `sdlc:vouched` issues stay eligible.
 
+**Retry holds (#30).** The optional `retry` op (gh-issue: `sdlc retry`) spaces a transient
+stall's retries. Its constants sit at the top of `sdlc.mjs` (`RETRY_BASE_MS`, `RETRY_CAP_MS`,
+`RETRY_MAX_ATTEMPTS`, `RETRY_SKEW_MS`, `TRANSIENT_CLASSES`); adapt them if the defaults (30 min
+doubling to 4 h, 4 attempts) don't suit. A pending hold is an `sdlc:wip` lock with no live
+worker, kept for at most the cap plus one cycle. A fork on another binding without `retry` keeps
+today's resume-once-then-park behavior; a fork with its own reaper must make it skip a pending
+hold, or it strips the lock the hold depends on.
+
 ### 4a. Migrate prose dependencies to native edges (on adoption, then every cycle)
 
 Blocking is read from GitHub's **native issue dependencies** (see the binding's `labels.md`), so a

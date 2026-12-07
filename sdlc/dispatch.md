@@ -496,7 +496,8 @@ the human throttle):
    Step 0 releases; or, at the attempt limit (gh-issue: 4), parks the issue with a comment ending
    `parked for human review` and removes `sdlc:wip`. Lifting that park resets the count. If
    `retry` refuses (it then writes nothing) or the binding has no `retry` op, take the resume
-   path below. A `RETRY HOLD` heal line (gh-issue) is a hold, not a stall: no action.
+   path below. A `retry incomplete` failure (gh-issue) is not a refusal: the issue is already
+   parked or its claim settled, so follow its `next:` line and do not resume. A `RETRY HOLD` heal line (gh-issue) is a hold, not a stall: no action.
    Still locked after the resume → `park` it with
    `sdlc-dispatch: worker stalled twice without emitting an outcome; parked for human review.`,
    then `release <issue> <run-id>-<lane>` (gh-issue: `sdlc release`). `release` is

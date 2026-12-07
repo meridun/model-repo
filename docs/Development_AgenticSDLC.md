@@ -93,7 +93,14 @@ merge-and-close. Multi-repo forks make the tail explicit; both forms conform.
    owner-scoped, not a reap: it works on a young lock but only while that worker's run-id still
    owns the live claim (trusted comments only; gh-issue: `sdlc release <issue> <run-id>`), and it
    settles the claim so the worker's late `emit` is refused. A tripped budget cap skips that
-   resume (the dispatcher's budget caps, below). Human-set labels (`sdlc:needs-human`,
+   resume (the dispatcher's budget caps, below). A stall the dispatcher classifies as transient
+   (a rate limit, a host outage or a network failure) is spaced instead of resumed: an optional
+   `retry` op records a trusted retry-at, doubling per attempt up to a cap, and the issue parks
+   after a fixed number of attempts (gh-issue: 30 min doubling to 4 h, 4 attempts). Until
+   retry-at the item stays locked as a **retry hold**: an `sdlc:wip` lock with no live worker
+   that the reaper leaves alone, for at most the cap plus one cycle. Only trusted comments form
+   or clear a hold, and a human can end one early by removing `sdlc:wip`. A fork's reaper must
+   skip a pending hold. Human-set labels (`sdlc:needs-human`,
    `sdlc:hold`) are never touched by any automation.
 
 5. **Bounce to the lane that owns the failure; park for the human.** A red test bounces to build; a
