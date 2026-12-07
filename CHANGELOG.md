@@ -120,6 +120,20 @@ convention are in
   fifth stall. Until retry-at the item keeps `sdlc:wip` as a retry hold that the gate never
   reaps, reports under a new `retry` ineligibility bucket, and releases once due. No new label.
   Non-transient failures behave as before.
+- Role routing re-synced to pilotfish v1.7.1, selectively. The `verifier` role gains an
+  INCONCLUSIVE verdict and P0–P4 priorities, and only a P0–P2 finding refutes a claim. The
+  Bash-capable roles run long work in the foreground and never detach a process. The
+  `security-executor` role no longer claims its tier avoids safety classifiers. The
+  `## Orchestration` policy tells the main session to pass `effort` per delegation, to keep a
+  single unknown bug and bounded local search in the main session, and to give parallel writers
+  their own worktrees. Not adopted: the `plan-verifier` and `security-reviewer` roles, the
+  Plan/approval lifecycle, and `executor` on sonnet. The pin is in
+  `docs/Development_ModelRouting.md`.
+- The worktree sweep counts a merged PR only at the branch's current tip (#112). The merged-PR
+  query matches by branch name only, so a PR merged in an earlier round under the same name
+  marked a recut branch of a reopened issue landed, and the sweep removed its clean worktree.
+  A merged PR now counts only when its head SHA equals the local branch tip, the rule the
+  squash-merge prune already used.
 
 ### Porting notes
 
@@ -138,6 +152,8 @@ convention are in
   Issue branch names (#103): none.
   Worktree sweep live claim (#113): none.
   Retry backoff (#30): none; new constants sit at the top of `sdlc.mjs`.
+  Role routing (pilotfish v1.7.1): none.
+  Sweep merged-PR tip (#112): none.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -182,6 +198,11 @@ convention are in
   one; Step 4 gains a transient branch before the resume; the digest gains a `retries:` line.
   The result block gains the optional `transient` field (`sdlc/README.md` STOP). Workers may
   stop and report a transient failure instead of retrying in-pass.
+  Role routing (pilotfish v1.7.1): none; lanes never parse the verdict word. A profile that
+  binds `VERIFY_STANCE` to the `verifier` role now applies its P0–P4 calibration and may report
+  INCONCLUSIVE inline.
+  Sweep merged-PR tip (#112): `dispatch.md` Step 0a item 5 gains one sentence: a merged PR
+  counts only when its head SHA equals the local branch tip. Workers are unchanged.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -291,6 +312,14 @@ convention are in
   bucket and a retry line, an explicit `claim` refuses an issue in a pending hold, and `emit`'s
   settle set gains `sdlc-dispatch: retry `. New exports include `planRetry`, `parseRetryRecords`
   and `retryHold`. A fork test fake must answer one comments read per locked issue.
+  Role routing (pilotfish v1.7.1): none.
+  Sweep merged-PR tip (#112): `worktree-sweep` reads merged PRs with
+  `gh pr list --head <branch> --state merged --json number,headRefOid` (was `--json number`) and,
+  when the list is non-empty, the local tip with `git rev-parse refs/heads/<branch>`; it counts a
+  PR only when its `headRefOid` equals that tip. A failed read or malformed output is not landed.
+  The sweep now leaves a worktree it used to remove when only an older same-name PR is merged.
+  New exports `isLandedByMergedPr` and `readMergedPrLanded`. A fork test fake for
+  `worktree-sweep` must answer the `number,headRefOid` key and the `rev-parse` call.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -350,6 +379,9 @@ convention are in
   resume-once-then-park path. A fork with its own reaper must skip a pending retry hold (an
   `sdlc:wip` lock with a trusted, pending retry record), or the reaper strips it. A fork that
   ports the worker contract may emit the new optional `transient` result field.
+  Role routing (pilotfish v1.7.1): not breaking; a fork that keeps its old role agents and
+  `## Orchestration` section keeps working.
+  Sweep merged-PR tip (#112): none.
 
 ## v0.1.0
 

@@ -491,8 +491,9 @@ or unknown lane labels routes to a human instead of being interpreted.
   idempotent and deconflict themselves; the filesystem does not. The per-machine lock covers
   git/worktree/artifact maintenance and nothing else, and *held* means skip, never abort.
 - **`worktree-sweep` — reap what is provably done.** A tree is removed only when it is **clean**
-  *and* **done** — branch gone, ancestry-merged, PR merged, or issue closed. Positive "landed"
-  signals only, so a fresh unpushed branch is never swept; dirty or still-active trees are left and
+  *and* **done** — branch gone, ancestry-merged, PR merged at the branch's current tip, or issue
+  closed. Positive "landed" signals only, so a fresh unpushed branch is never swept; dirty or
+  still-active trees are left and
   reported; an unreadable tree is treated as dirty and fails closed. The match is the destructive
   path's safety boundary: a worktree is a candidate only when its resolved path is exactly
   `<WORKTREE_ROOT>/<issue#>` — its parent *is* the root and its last segment is a canonical issue
