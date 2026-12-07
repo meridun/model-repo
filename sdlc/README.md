@@ -133,6 +133,10 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    outcome EMIT releases the lock, and a reaper strip or a dispatcher release correctly
    invalidates earlier claims).
 
+   A `claim` refused because the issue is in a transient-failure **retry hold** (a lock the
+   dispatcher's `retry` op keeps after a transient stall, until a recorded retry-at; see
+   `dispatch.md` per-lane step 4) counts like a lost race: move to the next candidate.
+
    The lock is machine-owned and volatile; the dispatcher's reaper may strip it, and it re-checks
    the claim's owner + age immediately before doing so. The dispatcher may also `release` its own
    cycle's stalled or capped worker's lock at any age, only while that worker's run-id still owns
@@ -275,6 +279,12 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    marker line first — except that ship's terminal ADVANCE first adds the shipped marker on its
    own and stops, with nothing else written, if that fails.
 
+   **A transient failure is reported, never worked around.** If the `emit` op fails with an
+   unexpected error twice, or a rate limit, a host outage or a network failure stops you from
+   reaching the tracker or code host, do not hand-roll an outcome: stop, leave the lock, and set
+   the optional `transient` field in your result block (STOP) to the one matching class. The
+   dispatcher decides whether to retry later.
+
    A pass that recorded discoveries lists them in the emit body under `### Discoveries`, one
    line each: the title, and the issue it was filed as or noted on, or `overflow` / `unfiled`.
 
@@ -302,6 +312,10 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    - `head` *(optional)*: the 7 to 40 hex SHA of the issue branch head this pass pushed (build,
      verify and ship set it whenever they push). The dispatcher's post-pass check compares it with the
      remote (`dispatch.md` per-lane step 4). Absent means no push to check.
+   - `transient` *(optional)*: set only when a transient failure stopped you before you could
+     EMIT (above): exactly one of `rate-limit`, `host-outage`, `network`, never free text. The
+     dispatcher may then schedule a spaced retry instead of resuming you (`dispatch.md` per-lane
+     step 4). Absent means no transient failure.
    - `held_finding` *(optional)*: the detail of a held security-sensitive finding, set only on
      the PARK that holds one (WORK, *Discoveries*). Only the dispatcher reads it: it writes the
      detail to its private sink and never repeats it. Absent means none.
