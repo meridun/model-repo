@@ -394,8 +394,9 @@ the cycle needs and nothing broader:
 - shell commands `git`, `gh` and `node`, plus whatever the profile's `TEST_CMD`,
   `FULL_SUITE_CMD`, `LINT_CMD`, `SMOKE_CMD` and `BUILD_CMD` invoke (e.g. `npm`).
 
-Never use a skip-all-permissions mode. A command the harness denies lands on the digest's
-`refused:` line (below).
+Never use a skip-all-permissions mode. This list is a permission boundary, not a sandbox: `node`
+and `npm` can run arbitrary code, so the containment that matters is the trust gate below plus the
+`--add-dir` scope. A command the harness denies lands on the digest's `refused:` line (below).
 
 **Enable it only once your queue depth justifies the spend** — each cycle costs tokens per non-empty
 lane. Until then, run it manually on demand. Before it runs unattended, bind the three cap keys
