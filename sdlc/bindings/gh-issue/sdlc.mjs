@@ -1165,7 +1165,7 @@ const RETRY_SCHEDULED = /^sdlc-dispatch: retry scheduled — claim by (\S+) sett
 /** An attribute line directly under a schedule record's first line. */
 const RETRY_ATTR = /^sdlc:(retry-attempt|retry-at|class) (\S+)$/;
 /** A CLI-written retry-at: ISO-8601 UTC with `Z`. */
-const RETRY_ISO = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{3})?Z$/;
+const RETRY_ISO = /^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:[.][0-9]{3})?Z$/;
 
 /** A retry-at value as a canonical ISO string, or null when malformed. Pure. */
 function parseRetryAt(value) {

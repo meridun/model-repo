@@ -88,6 +88,7 @@ queries PBIs).
 | `discover` | none — not supported, as `ado-feature`; the worker lists discoveries in its emit body only |
 | `garden` | none — not supported, as `ado-feature`; dispatch Step 0c is skipped (`garden: off`) |
 | `progress` | none — not supported, as `ado-feature`; the dispatcher's progress check is skipped |
+| `retry` | none — not supported; the dispatcher keeps resume-once-then-park |
 | everything else | as `ado-feature` |
 
 ## 10. Gotchas
