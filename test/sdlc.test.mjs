@@ -5944,11 +5944,14 @@ describe('planNodeModulesRefresh / node-modules (shared install drift)', () => {
   });
 
   describe('runSdlc node-modules', () => {
-    /** A throwaway main checkout: .git dir, a lockfile, and an empty node_modules. */
-    const makeMain = (lockBody = '{"lockfileVersion":3}') => {
+    /**
+     * A throwaway main checkout: .git dir, a lockfile, and an empty node_modules
+     * (omitted with `{ nodeModules: false }`, as after a zero-dependency install).
+     */
+    const makeMain = (lockBody = '{"lockfileVersion":3}', { nodeModules = true } = {}) => {
       const main = fs.mkdtempSync(path.join(os.tmpdir(), 'sdlc-node-modules-test-'));
       fs.mkdirSync(path.join(main, '.git'));
-      fs.mkdirSync(path.join(main, 'node_modules'));
+      if (nodeModules) fs.mkdirSync(path.join(main, 'node_modules'));
       fs.writeFileSync(path.join(main, 'package-lock.json'), lockBody);
       return main;
     };
@@ -5995,6 +5998,44 @@ describe('planNodeModulesRefresh / node-modules (shared install drift)', () => {
         runSdlc(['node-modules', '--apply'], { git: gitFor(main), npm: npm2, log: (m) => logs2.push(m), root: worktreeRoot });
         assert.equal(npm2.calls.length, 0);
         assert.ok(logs2.join('\n').includes('node-modules: current'));
+      } finally {
+        fs.rmSync(main, { recursive: true, force: true });
+      }
+    });
+
+    it('with no node_modules (zero-dependency install), creates it, stamps, and is current next run (#102)', () => {
+      const main = makeMain(undefined, { nodeModules: false });
+      try {
+        const npm = fakeNpm();
+        const logs = [];
+        runSdlc(['node-modules', '--apply'], { git: gitFor(main), npm, log: (m) => logs.push(m), root: worktreeRoot });
+        assert.equal(npm.calls.length, 1);
+        assert.equal(logs.join('\n').includes('stamp not written'), false);
+        const stamp = JSON.parse(fs.readFileSync(path.join(main, ...INSTALL_STAMP_PATH), 'utf8'));
+        assert.match(stamp.lockHash, /^[0-9a-f]{64}$/);
+
+        const npm2 = fakeNpm();
+        const logs2 = [];
+        runSdlc(['node-modules', '--apply'], { git: gitFor(main), npm: npm2, log: (m) => logs2.push(m), root: worktreeRoot });
+        assert.equal(npm2.calls.length, 0);
+        assert.match(logs2.join('\n'), /node-modules: current \(lock [0-9a-f]{8}\)/);
+      } finally {
+        fs.rmSync(main, { recursive: true, force: true });
+      }
+    });
+
+    it('a stamp write that still fails is non-fatal and reported (#102)', () => {
+      const main = makeMain(undefined, { nodeModules: false });
+      try {
+        // A regular file where the directory belongs: mkdir and write both fail on every OS.
+        fs.writeFileSync(path.join(main, 'node_modules'), '');
+        const logs = [];
+        assert.doesNotThrow(() =>
+          runSdlc(['node-modules', '--apply'], { git: gitFor(main), npm: fakeNpm(), log: (m) => logs.push(m), root: main }),
+        );
+        const out = logs.join('\n');
+        assert.ok(out.includes('installed'));
+        assert.ok(out.includes('node-modules: stamp not written — the next cycle will reinstall'));
       } finally {
         fs.rmSync(main, { recursive: true, force: true });
       }
