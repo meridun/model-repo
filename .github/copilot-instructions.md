@@ -96,3 +96,4 @@ or debug code, or when the graph lacks detail or is stale (`docs/Development_Tok
 and/or shell layer (`vtk install`): plain top-level `git`/`gh`/`npm`/`winget`/`choco`/`reg`
 (hook also `grep`/`ls`/`find`) are wrapped automatically. Never prefix `vtk` yourself — no
 double-wrapping. Pipes and chains run unwrapped by design; `vtk show <id>` recovers raw output.
+Where `vtk` is not on `PATH` (or `vtk hooks verify` fails), commands run unwrapped.
