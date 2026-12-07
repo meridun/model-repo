@@ -45,7 +45,7 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
 |---|---|---|
 | `DESIGN_ARTIFACTS` | | design UX track: the project's conventions for storyboards/mockups — what they are, where they live, how they're authored; unbound → spec track only |
 | `KNOWN_ENV_LIMITS` | | verify: a gate that can't run here, its accepted substitute, and the report wording |
-| `LINT_RATCHET_CMD` | | build, verify: the lint ratchet's invocation, read only where `LINT_CMD` is bound to the ratchet; leave unbound otherwise |
+| `LINT_RATCHET_CMD` | | build, verify: the lint ratchet's invocation, read only where `LINT_CMD` is bound to the ratchet; leave unbound otherwise. Pass `--baseline` pointing at the instance layer (e.g. `--baseline .sdlc/lint-baseline.json`), so a re-sync of `sdlc/` cannot overwrite the baseline |
 | `DEP_AUDIT_CMD` | | dependency-vulnerability scanner (intake's per-pass sweep; audit's lockfile-diff check) |
 | `MIGRATIONS_DIR` | | schema-migrations directory (verify migration checks; audit diff-shape check) |
 | `MIGRATE_DOWN_CMD` / `MIGRATE_UP_CMD` | | with `MIGRATIONS_DIR`: roll the newest migration back / forward on a disposable DB |
