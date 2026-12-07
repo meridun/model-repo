@@ -1886,19 +1886,59 @@ export function linkWorktreeNodeModules(root, target, log = () => {}) {
 }
 
 /**
+ * Classify the worktree sweep's one issue read (#113). `raw` is the stdout of
+ * `gh issue view <n> --json state,labels`, or `null` when the call threw.
+ * Returns `{ issueClosed, issueWip, issueUnknown }`, at most one true:
+ * - CLOSED → `issueClosed`, whatever the labels say;
+ * - OPEN with a labels array → `issueWip` when a label (a string or `{name}`)
+ *   is `sdlc:wip`, else none set;
+ * - anything else (not a string, unparseable, not an object, another or a
+ *   missing state, an OPEN issue whose labels is not an array) → `issueUnknown`.
+ * Pure; never throws; fails closed (unknown leaves the tree).
+ */
+export function classifyIssueForSweep(raw) {
+  const none = { issueClosed: false, issueWip: false, issueUnknown: false };
+  const unknown = { ...none, issueUnknown: true };
+  if (typeof raw !== 'string') return unknown;
+  let issue;
+  try {
+    issue = JSON.parse(raw);
+  } catch {
+    return unknown;
+  }
+  if (issue === null || typeof issue !== 'object' || Array.isArray(issue)) return unknown;
+  if (issue.state === 'CLOSED') return { ...none, issueClosed: true };
+  if (issue.state !== 'OPEN' || !Array.isArray(issue.labels)) return unknown;
+  const names = issue.labels.map((l) => (typeof l === 'string' ? l : l?.name));
+  return { ...none, issueWip: names.includes(WIP_LABEL) };
+}
+
+/**
  * Decide which issue-scoped worktrees to remove. A tree is removable ONLY when
  * it is clean AND done — done meaning its branch is gone/merged OR its issue is
  * closed. Dirty-but-done trees and still-active trees are left with a reason, so
- * uncommitted work is never destroyed. Pure — the caller gathers each tree's
- * `clean` / `branchGone` / `issueClosed` status and executes the plan.
+ * uncommitted work is never destroyed. Two guards come first (#113): a tree
+ * whose issue is open with `sdlc:wip` (a live claim) or whose issue state is
+ * unreadable is left whatever its branch looks like; they precede the dirty
+ * check, so a dirty wip tree reports the wip reason. Pure — the caller gathers
+ * each tree's status and executes the plan.
  *
- * @param {Array<{path,branch,issue,clean,branchGone,issueClosed}>} trees
+ * @param {Array<{path,branch,issue,clean,branchGone,issueClosed,issueWip?,issueUnknown?}>} trees
+ *   `issueWip` / `issueUnknown` are optional; absent counts as false.
  * @returns {{ remove: Array, leave: Array }} each entry carries a `reason`
  */
 export function planWorktreeSweep(trees) {
   const remove = [];
   const leave = [];
   for (const t of trees ?? []) {
+    if (t.issueWip) {
+      leave.push({ ...t, reason: 'in use (issue open with sdlc:wip — live claim)' });
+      continue;
+    }
+    if (t.issueUnknown) {
+      leave.push({ ...t, reason: 'issue state unreadable — not provably done' });
+      continue;
+    }
     const done = [];
     if (t.branchGone) done.push('branch gone/merged');
     if (t.issueClosed) done.push('issue closed');
@@ -5510,8 +5550,8 @@ function cmdWorktreeSweep(args, { git, gh, log, statSize = (p) => fs.statSync(p)
     // Ancestry counts only for a pushed branch (isLandedByAncestry): a fresh
     // never-pushed branch is an ancestor of origin/<DEFAULT_BRANCH> too, so
     // ancestry alone would remove a just-created, commit-less worktree (#101).
-    // Residual edge: a branch pushed before it has any commits of its own still
-    // looks landed by ancestry while its issue is open.
+    // A branch pushed before its first commit still looks landed by ancestry;
+    // the planner's issueWip guard holds it while its issue is claimed (#113).
     let branchGone = false;
     if (!t.branch) {
       branchGone = true; // detached worktree with no branch
@@ -5559,16 +5599,15 @@ function cmdWorktreeSweep(args, { git, gh, log, statSize = (p) => fs.statSync(p)
       }
     }
 
-    // issueClosed: the owning issue is CLOSED. Ambiguous/unreadable → false.
-    let issueClosed = false;
+    // One issue read → issueClosed / issueWip / issueUnknown (#113); a failed read is unknown.
+    let raw = null;
     try {
-      const state = JSON.parse(gh(['issue', 'view', String(t.issue), '--json', 'state'])).state;
-      issueClosed = state === 'CLOSED';
+      raw = gh(['issue', 'view', String(t.issue), '--json', 'state,labels']);
     } catch {
-      issueClosed = false;
+      raw = null;
     }
 
-    return { ...t, clean, strays, branchGone, issueClosed };
+    return { ...t, clean, strays, branchGone, ...classifyIssueForSweep(raw) };
   });
 
   const plan = planWorktreeSweep(enriched);
