@@ -5227,11 +5227,16 @@ function readInstallStamp(mainRoot) {
   }
 }
 
-/** Record the installed lockfile hash; a failure to stamp is reported, never fatal. */
+/**
+ * Record the installed lockfile hash; a failure to stamp is reported, never fatal.
+ * Creates the stamp's directory first: a zero-dependency install leaves no `node_modules/`.
+ */
 function writeInstallStamp(mainRoot, lockHash) {
   try {
+    const stampPath = path.join(mainRoot, ...INSTALL_STAMP_PATH);
+    fs.mkdirSync(path.dirname(stampPath), { recursive: true });
     fs.writeFileSync(
-      path.join(mainRoot, ...INSTALL_STAMP_PATH),
+      stampPath,
       `${JSON.stringify({ lockHash, installedAt: new Date().toISOString() }, null, 2)}\n`,
     );
     return true;

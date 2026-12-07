@@ -477,8 +477,9 @@ or unknown lane labels routes to a human instead of being interpreted.
   (its recursive delete next to junctioned worktrees can empty the shared install), skipped while
   `package.json`/`package-lock.json` are dirty in the main checkout (human dependency WIP), and a
   failed install is one greppable `node-modules: install FAILED (…)` line, never a failed cycle.
-  It sits after `git-maint` (which is what brings a merged lockfile into the main tree) and before
-  `worktree-sweep`.
+  The stamp write creates `node_modules/` when it is missing (a zero-dependency repo's install
+  makes none), so the repo must git-ignore `node_modules/`. It sits after `git-maint` (which is what brings a
+  merged lockfile into the main tree) and before `worktree-sweep`.
 - **`maint-lock` / `maint-release` — serialize the local half only.** Tracker writes are
   idempotent and deconflict themselves; the filesystem does not. The per-machine lock covers
   git/worktree/artifact maintenance and nothing else, and *held* means skip, never abort.
