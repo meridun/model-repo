@@ -26,7 +26,10 @@ exists upstream, or the bare-sha form until one does
 | `BUILD_CMD` · `TEST_CMD` · `FULL_SUITE_CMD` · `LINT_CMD` · `SMOKE_CMD` | per repo *(declare the concrete commands in the real profile; each child PBI verifies to its own repo's bar)* |
 | `LANG_CONVENTIONS` · `INVARIANTS` · `DECISION_RECORD` · `DOCS_SINKS` | per repo / project *(declare in the real profile)* |
 | `DESIGN_ARTIFACTS` | version-controlled storyboards: real page context, affected views/states, responsiveness, accessibility |
-| `KNOWN_ENV_LIMITS` · `DEP_AUDIT_CMD` · `MIGRATIONS_DIR` (+ down/up/dump) · `DOCS_ROOT` · `DOC_DOMAINS` · `TOKEN_TOOL` · `TELEMETRY_ENV` | *(declare or leave unbound)* |
+| `KNOWN_ENV_LIMITS` · `LINT_RATCHET_CMD` · `DEP_AUDIT_CMD` · `DOCS_ROOT` · `DOC_DOMAINS` · `TOKEN_TOOL` · `TELEMETRY_ENV` | *(declare or leave unbound)* |
+| `MIGRATIONS_DIR` · `MIGRATE_DOWN_CMD` · `MIGRATE_UP_CMD` · `SCHEMA_DUMP` | *(declare or leave unbound)* |
+| `SDLC_DOCS` · `DOCS_SKILL` · `LESSONS_DIR` | *(declare or leave unbound)* |
+| `VERIFY_STANCE` · `AUDIT_STANCE` · `GARDEN_FINDINGS` | *(declare or leave unbound)* |
 | `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(declare or leave unbound)* |
 
 ## Variation points

@@ -34,7 +34,12 @@ exists upstream, or the bare-sha form until one does
 | `INVARIANTS` | *(declare)* |
 | `DECISION_RECORD` | `docs/Decisions.md` |
 | `DOCS_SINKS` | `README.md`, `docs/` |
-| optional keys | *(unbound unless declared)* |
+| `DESIGN_ARTIFACTS` | *(unbound unless the tool has UI)* |
+| `KNOWN_ENV_LIMITS` · `LINT_RATCHET_CMD` · `DEP_AUDIT_CMD` · `DOCS_ROOT` · `DOC_DOMAINS` · `TOKEN_TOOL` · `TELEMETRY_ENV` | *(declare or leave unbound)* |
+| `MIGRATIONS_DIR` · `MIGRATE_DOWN_CMD` · `MIGRATE_UP_CMD` · `SCHEMA_DUMP` | *(declare or leave unbound)* |
+| `SDLC_DOCS` · `DOCS_SKILL` · `LESSONS_DIR` | *(declare or leave unbound)* |
+| `VERIFY_STANCE` · `AUDIT_STANCE` · `GARDEN_FINDINGS` | *(declare or leave unbound)* |
+| `PASS_TOKEN_CAP` · `PASS_DURATION_CAP_MIN` · `CYCLE_TOKEN_CAP` | *(declare or leave unbound)* |
 
 ## Variation points
 

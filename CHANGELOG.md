@@ -141,6 +141,14 @@ convention are in
   with the commands that tell which `## Unreleased` entries a sha pin already includes. A
   `model-repo vX.Y.Z` pin is valid only once that tag exists; no tag exists yet, so this
   repository's own profile pins by sha until the owner cuts `v0.2.0`.
+- Guards cover the cases they claim (#108). `check:meta-drift` rule 9 now reads every text file
+  under `sdlc/` and flags Git Bash drive paths, machine POSIX roots and UNC paths; new rule 10
+  fails on an upper-case `<KEY>` the template profile does not define; rule 8 reads every key
+  table and treats a placeholder-only value as unbound, and covers the ADO example profiles,
+  which gain the template keys they lacked. `check:doc-issue-refs` matches single-digit issue
+  numbers, reports a supersession cycle and exits 2 on an unreadable docs directory; the
+  `superseded` label it needs is documented as dormant until a human creates it. CI also runs on
+  `windows-latest`, and `package.json` declares `engines.node >=22`.
 
 ### Porting notes
 
@@ -164,6 +172,7 @@ convention are in
   Version pins (#106): `SPEC_VERSION` also accepts `model-repo <sha7> (unreleased, <YYYY-MM-DD>)`;
   a fork pinned to `model-repo v0.1.0` re-pins to the bare-sha form of the commit it synced (no
   such tag exists).
+  Guard coverage (#108): none; the ADO example profiles gain the template keys they lacked.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -214,6 +223,7 @@ convention are in
   Sweep merged-PR tip (#112): `dispatch.md` Step 0a item 5 gains one sentence: a merged PR
   counts only when its head SHA equals the local branch tip. Workers are unchanged.
   Version pins (#106): none.
+  Guard coverage (#108): none; the lane prompts are unchanged.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -332,6 +342,7 @@ convention are in
   New exports `isLandedByMergedPr` and `readMergedPrLanded`. A fork test fake for
   `worktree-sweep` must answer the `number,headRefOid` key and the `rev-parse` call.
   Version pins (#106): none.
+  Guard coverage (#108): none; `sdlc.mjs` is unchanged.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -395,6 +406,11 @@ convention are in
   `## Orchestration` section keeps working.
   Sweep merged-PR tip (#112): none.
   Version pins (#106): none.
+  Guard coverage (#108): not breaking for the spec, but a fork's own `check:meta-drift` result can
+  change on its next sync: rule 9 now scans every text file under `sdlc/` and flags more path
+  forms, new rule 10 fails on an undefined upper-case `<KEY>` placeholder (define the key in the
+  template profile, or write the placeholder in lower case), and rule 8 fails on an extra key
+  table or a Required key bound to only a placeholder. Fix what it names.
 
 ## v0.1.0
 
