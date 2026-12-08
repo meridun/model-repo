@@ -8,7 +8,9 @@ A single ADO repo (a mono-repo or a small tool) where **one PBI is a shippable u
 Features in the pipeline's model, stage Tasks for locks and working memory, one ADO PR per PBI.
 Bindings per [Development_SdlcComposability.md](Development_SdlcComposability.md).
 
-Spec version: `model-repo v0.1.0`
+Spec version: `model-repo v0.1.0`. Illustrative tagged pin: a real profile names a tag that
+exists upstream, or the bare-sha form until one does
+([§ 10](Development_SdlcAdoption.md#10-staying-current)).
 
 ## Keys
 
