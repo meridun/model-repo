@@ -8,7 +8,7 @@ chosen here says how every abstract operation is performed; the variation points
 make drift audits against `docs/Development_SdlcComposability.md` mechanical.
 Worked examples: `docs/Development_SdlcProfileExample.md` in the framework repo.
 
-Spec version: `<SPEC_VERSION>` — the framework tag this profile was written against.
+Spec version: `<SPEC_VERSION>` — the framework pin this profile was written against.
 
 ## Keys
 
@@ -18,7 +18,7 @@ Required:
 |---|---|---|
 | `BINDING` | `gh-issue` | which `bindings/<name>/BINDING.md` is bound (`gh-issue` here; `ado-feature` · `ado-pbi` also carried) |
 | `SDLC_CLI` | `node <REPO_PATH>/sdlc/bindings/gh-issue/sdlc.mjs` | the binding's deterministic core invocation, or `none` (`sdlc …` in any prompt means this). Pinned to the main checkout (`<REPO_PATH>`) so a worker inside an issue worktree never runs its branch's unmerged copy of the CLI. `<REPO_PATH>` is derived, so the dispatcher resolves it to an absolute path once and inlines it in each worker prompt; no tracked file holds a machine-specific path |
-| `SPEC_VERSION` | `model-repo v0.1.0` | this repo is the canonical spec; its own release tag. Downstream profiles record the model-repo release they track as `model-repo vX.Y.Z` (see `docs/Development_SdlcAdoption.md` §10) |
+| `SPEC_VERSION` | `model-repo bfb9716 (unreleased, 2026-12-07)` | this repo is the canonical spec and pins itself. No `v0.1.0` tag exists, so the bare-sha form applies. The value is a placeholder: it is not bumped per merge to `dev`, and is refreshed only at release prep, when the owner's release-prep PR for the next release moves it to `model-repo v0.2.0` (a breaking change at `0.x` bumps MINOR). Downstream profiles pin per `docs/Development_SdlcAdoption.md` §10 |
 | `PROJECT` | `model-repo` | project name (every worker's opening line) |
 | `REPO_PATH` | the main checkout: the first entry of `git worktree list` (derived, never a literal path) | local working directory the scheduled agent runs in |
 | `WORKER_AGENT` | `sdlc-worker` | the isolated worker agent's `subagent_type` name — `.github/agents/sdlc-worker.agent.md` here; rename project-scoped (e.g. `acme-sdlc-worker`) on adoption |

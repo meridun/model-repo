@@ -29,8 +29,9 @@ reason) so decisions, including opt-outs, are explicit and revisitable.
 
 Sync is manual and ad hoc — no version negotiation. Four things keep it cheap for an agent:
 
-- **Releases.** model-repo is tagged `vX.Y.Z`, and [`CHANGELOG.md`](CHANGELOG.md) carries
-  Porting notes per release; forks pin a tag and re-sync tag to tag
+- **Releases.** model-repo releases are tagged `vX.Y.Z` once cut, and
+  [`CHANGELOG.md`](CHANGELOG.md) carries Porting notes per release; forks pin a tag and re-sync
+  tag to tag, and before the first tag a fork pins the bare-sha form
   ([Adoption §10](docs/Development_SdlcAdoption.md#10-staying-current)).
 - **Component inventory** (next section). The unit of comparison is a component, never the whole
   repo.

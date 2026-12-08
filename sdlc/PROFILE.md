@@ -12,7 +12,7 @@ deviations make drift audits against `<SDLC_DOCS>/Development_SdlcComposability.
 Worked examples: `<SDLC_DOCS>/Development_SdlcProfileExample.md`.
 
 Spec version: `<SPEC_VERSION>` — resolves to the `SPEC_VERSION` row below, which is the one value
-to fill. You may instead write the same tag here (as the worked examples do); when the two differ,
+to fill. You may instead write the same pin here (as the worked examples do); when the two differ,
 the row wins.
 
 ## Keys
@@ -23,7 +23,7 @@ Required:
 |---|---|---|
 | `BINDING` | | which `bindings/<name>/BINDING.md` is bound (`gh-issue`, `ado-feature` and `ado-pbi` ship with the tree) |
 | `SDLC_CLI` | | the binding's deterministic core invocation, or `none` (`sdlc …` in any prompt means this). Pin it to the main checkout so a worker inside an issue worktree never runs its branch's unmerged copy of the CLI. Bind a literal path or a derivation rule (e.g. `node <REPO_PATH>/sdlc/bindings/gh-issue/sdlc.mjs` with `REPO_PATH` derived); the derivation is recommended, so no tracked file holds a machine-specific path |
-| `SPEC_VERSION` | | the upstream framework release this profile tracks, recorded as `model-repo vX.Y.Z` (see `<SDLC_DOCS>/Development_SdlcAdoption.md` §10) |
+| `SPEC_VERSION` | | the upstream framework pin this profile tracks: `model-repo vX.Y.Z` for a tagged release, or `model-repo <sha7> (unreleased, <YYYY-MM-DD>)` for unreleased `dev` (see `<SDLC_DOCS>/Development_SdlcAdoption.md` §10) |
 | `PROJECT` | | project name (every worker's opening line) |
 | `REPO_PATH` | | local working directory the scheduled agent runs in (the main checkout). Bind a literal path or a derivation rule (e.g. "the first entry of `git worktree list`"); the derivation is recommended, so no tracked file holds a machine-specific path. The dispatcher resolves a derived value once and inlines the literal path in each worker prompt |
 | `WORKER_AGENT` | | the isolated worker agent's `subagent_type` name — the agent definition the adoption guide describes; rename it project-scoped (e.g. `acme-sdlc-worker`) on adoption |

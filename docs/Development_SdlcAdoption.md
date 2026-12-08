@@ -103,7 +103,7 @@ prompt. Required keys:
 |---|---|---|
 | `BINDING` | the bound `bindings/<name>/` | `gh-issue` |
 | `SDLC_CLI` | the binding's deterministic core invocation, or `none`, pinned to the main checkout (never a path relative to a worktree): through `<REPO_PATH>` (recommended) or an absolute literal | `node <REPO_PATH>/sdlc/bindings/gh-issue/sdlc.mjs` · `node C:\work\acme\sdlc\bindings\gh-issue\sdlc.mjs` |
-| `SPEC_VERSION` | the upstream release tag this profile was written against | `model-repo v0.1.0` |
+| `SPEC_VERSION` | the upstream pin this profile was written against: a release tag, or the bare-sha form for unreleased `dev` (§ 10) | `model-repo vX.Y.Z` · `model-repo bfb9716 (unreleased, 2026-12-07)` |
 | `PROJECT` | Project name (appears in every worker's opening line) | `Acme API` |
 | `REPO_PATH` | Local working directory the scheduled agent runs in: a literal path, or a derivation rule (recommended) | `C:\work\acme` · the main checkout: the first entry of `git worktree list` |
 | `WORKER_AGENT` | The isolated worker agent's `subagent_type` name | `acme-sdlc-worker` |
@@ -505,10 +505,11 @@ the prompts, not the list, stay canonical for behavior.
 ## 10. Staying current
 
 Upstream sync is manual (see [Development_SdlcComposability.md][dist-model]).
-A re-sync overwrites, from a newer tag: `sdlc/README.md`, `sdlc/lanes/`, `sdlc/dispatch.md`,
-`sdlc/focus.md`, `sdlc/attended.md`, `sdlc/tools/`, `sdlc/bindings/`, and the template
-`sdlc/PROFILE.md` (only when your filled profile is `.sdlc/PROFILE.md`; a fork that filled
-`sdlc/PROFILE.md` in place diffs it against the new template instead of overwriting it). Then:
+A re-sync overwrites, from a newer tag (or, on a bare-sha pin, a newer `dev` commit):
+`sdlc/README.md`, `sdlc/lanes/`, `sdlc/dispatch.md`, `sdlc/focus.md`, `sdlc/attended.md`,
+`sdlc/tools/`, `sdlc/bindings/`, and the template `sdlc/PROFILE.md` (only when your filled
+profile is `.sdlc/PROFILE.md`; a fork that filled `sdlc/PROFILE.md` in place diffs it against the
+new template instead of overwriting it). Then:
 
 1. Re-apply the `sdlc.mjs` constants your profile declares as deviations — the overwrite of
    `sdlc/bindings/` reverts them — and run the § 4 re-check against the profile.
@@ -532,10 +533,11 @@ with four bullets: placeholders, lane behaviour, CLI commands, and breaking. The
    release merge commit. Publishing a GitHub release from the entry is optional.
 3. Workers never create or push tags: the release branch is off-limits to them.
 
-**Pin convention.** A fork's profile records `SPEC_VERSION` as `model-repo vX.Y.Z`, and
-lists its local adaptations in that profile's `## Known deviations from spec`. Re-sync tag to tag:
-read the Porting notes of every release after your pin, oldest first, then overwrite and bump the
-pin. Each bullet obliges a fork as follows:
+**Pin convention.** A fork's profile records `SPEC_VERSION` as `model-repo vX.Y.Z` when that tag
+exists upstream, or in the bare-sha form below before it does, and lists its local adaptations
+in that profile's `## Known deviations from spec`. Re-sync tag to tag: read the Porting notes of
+every release after your pin, oldest first, then overwrite and bump the pin. Each bullet obliges a
+fork as follows:
 
 - **Placeholders** — diff your profile against the new `PROFILE.md` template and fill new keys.
 - **Lane behaviour** — re-read the named lanes and check your declared deviations still apply.
@@ -543,8 +545,24 @@ pin. Each bullet obliges a fork as follows:
   its tests (`test/sdlc.test.mjs` with `test/fixtures/issue-46-body.md`).
 - **Breaking** — follow the entry's migration line before the overwrite.
 
-A bare-sha pin stays legal only for a sync of unreleased `dev` work; the next sync moves it to a
-tag.
+**Bare-sha pin.** A `model-repo vX.Y.Z` pin is valid only when that tag exists upstream. A fork
+that syncs unreleased `dev` work, or syncs before any tag exists, pins
+`model-repo <sha7> (unreleased, <YYYY-MM-DD>)`: `<sha7>` is the 7-character short sha of the
+upstream `dev` commit it synced from (the source commit, not the fork's porting commit), and
+`<YYYY-MM-DD>` is that commit's committer date (`git log -1 --format=%cs <sha>`), so the pin is
+reproducible from the sha alone. Example: `model-repo bfb9716 (unreleased, 2026-12-07)`.
+
+To find which `## Unreleased` entries a sha pin already includes, run
+`git show <sha>:CHANGELOG.md`: it prints the changelog as of the pin, and every entry in its
+`## Unreleased` section (the Summary bullets and the per-issue `(#n)` Porting-notes items) is
+already in the fork. On the next sync to a tag `vX.Y.Z`, first confirm the tag contains the pin
+(`git merge-base --is-ancestor <sha> vX.Y.Z` exits 0), then read the Porting notes of each
+release after the pin, oldest first, skipping the items that were already under `## Unreleased`
+at the pin. If the ancestry check fails (for example, the release was squash-merged), the pin
+gives no baseline: diff from the sha in full, as `proj-upstream-sync` does when the baseline is
+unknown. A sync to a newer `dev` commit reads only the Unreleased items added since
+(`git diff <sha> <new-sha> -- CHANGELOG.md`) and keeps the bare-sha form. The first sync to a
+tag that contains the pin moves it to `model-repo vX.Y.Z`.
 
 **Discoveries (#19).** The binding contract gained an optional worker op, `discover`: a build,
 verify or audit worker files an out-of-scope finding as a new `stage:intake` issue linked to the

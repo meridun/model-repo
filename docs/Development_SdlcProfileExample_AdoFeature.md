@@ -7,7 +7,9 @@ locking, status block, stage Tasks, PBI state machine — is the binding
 ([`ado-feature/BINDING.md`](../sdlc/bindings/ado-feature/BINDING.md)); this profile carries
 only what is project-specific. Bindings per [Development_SdlcComposability.md](Development_SdlcComposability.md).
 
-Spec version: `model-repo v0.1.0`
+Spec version: `model-repo v0.1.0`. Illustrative tagged pin: a real profile names a tag that
+exists upstream, or the bare-sha form until one does
+([§ 10](Development_SdlcAdoption.md#10-staying-current)).
 
 ## Keys
 
