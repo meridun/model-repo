@@ -6,7 +6,7 @@ on:
     branches: [dev, main]
 
 jobs:
-  checks:
+  matrix:
     # Windows too: line endings and Windows hosts motivated several fixes (#108).
     strategy:
       fail-fast: false
@@ -28,3 +28,13 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: npm test
+  # Branch protection on dev requires one status check named `checks`. The matrix legs report as
+  # `matrix (<os>)`, so this job is the single stable name: it passes only when every leg passed.
+  checks:
+    if: always()
+    needs: matrix
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require every matrix leg to pass
+        if: needs.matrix.result != 'success'
+        run: exit 1
