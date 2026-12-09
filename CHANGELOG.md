@@ -158,6 +158,13 @@ convention are in
   re-review any late push: it says to classify the commits after the audited head, re-review a
   doc-only push once, BOUNCE to build (class `unreviewed-commits`) on any non-doc commit, and
   PARK on a second mismatch, as `lanes/audit.md` already does. The refusal itself is unchanged.
+- The dispatcher no longer waits for a worker's token figure (#122). Self-heal, progress and
+  post-pass checks run on the worker's report, and the next lane may spawn, before the
+  completion notification lands; only a resume waits for the figure. The pass token cap is
+  judged late, with a same-cycle exception so a chain cannot outrun it; the cycle cap counts the
+  figures in hand. Lanes made non-empty by an ADVANCE run concurrently on different issues, each
+  chain link is read from step 4's stage line, and an alias-only harness passes the alias and
+  records it on a new digest `models:` line.
 
 ### Porting notes
 
@@ -183,6 +190,7 @@ convention are in
   such tag exists).
   Guard coverage (#108): none; the ADO example profiles gain the template keys they lacked.
   Audited-SHA hint (#134): none.
+  Token-figure order (#122): none.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -235,6 +243,13 @@ convention are in
   Version pins (#106): none.
   Guard coverage (#108): none; the lane prompts are unchanged.
   Audited-SHA hint (#134): none; `lanes/audit.md` already states the rule the hint now repeats.
+  Token-figure order (#122): `dispatch.md` no longer waits for token figures before step 4; it
+  judges the pass token cap when the figure lands, with a same-cycle exception to the
+  claimed-by and newer-outcome skips, counts the cycle cap on the figures in hand, never resumes
+  before the figure is known, runs ADVANCE-made lanes concurrently on different issues, reads
+  each chain link from step 4's stage line, and gains the alias fallback and a digest `models:`
+  line; `attended.md` *Running one issue* step 4 is reordered and stays one worker at a time.
+  Workers are unchanged. Forks copy `sdlc/dispatch.md` and `sdlc/attended.md`.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -358,6 +373,7 @@ convention are in
   (one fixed line, no interpolation) and the `emit` row of `BINDING.md` section 9 says the same;
   the refusal condition, message and every transition are unchanged. A fork test that pins the
   old hint text must follow the new wording.
+  Token-figure order (#122): none.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -427,6 +443,7 @@ convention are in
   template profile, or write the placeholder in lower case), and rule 8 fails on an extra key
   table or a Required key bound to only a placeholder. Fix what it names.
   Audited-SHA hint (#134): none; wording only.
+  Token-figure order (#122): none; a fork on the old text still works, it only waits longer.
   Declined-binding examples: none. A fork that trimmed `PROFILE_EXAMPLE_DOCS` to the examples it
   carries can drop that adaptation and take `check-meta-drift.mjs` and its test as they are.
 
