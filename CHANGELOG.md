@@ -153,6 +153,11 @@ convention are in
   binding's directory are absent, so a fork that declined a binding (and so carries neither) can
   run the guard and its tests unmodified. An example present without its binding, or a binding
   present without its example, is still checked.
+- The `emit` audited-SHA mismatch hint matches the audit lane (#134). When an ADVANCE from
+  `stage:audit` names a stale `--audited-sha`, the refusal's `next:` line no longer says to
+  re-review any late push: it says to classify the commits after the audited head, re-review a
+  doc-only push once, BOUNCE to build (class `unreviewed-commits`) on any non-doc commit, and
+  PARK on a second mismatch, as `lanes/audit.md` already does. The refusal itself is unchanged.
 
 ### Porting notes
 
@@ -177,6 +182,7 @@ convention are in
   a fork pinned to `model-repo v0.1.0` re-pins to the bare-sha form of the commit it synced (no
   such tag exists).
   Guard coverage (#108): none; the ADO example profiles gain the template keys they lacked.
+  Audited-SHA hint (#134): none.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -228,6 +234,7 @@ convention are in
   counts only when its head SHA equals the local branch tip. Workers are unchanged.
   Version pins (#106): none.
   Guard coverage (#108): none; the lane prompts are unchanged.
+  Audited-SHA hint (#134): none; `lanes/audit.md` already states the rule the hint now repeats.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -347,6 +354,10 @@ convention are in
   `worktree-sweep` must answer the `number,headRefOid` key and the `rev-parse` call.
   Version pins (#106): none.
   Guard coverage (#108): none; `sdlc.mjs` is unchanged.
+  Audited-SHA hint (#134): the `next:` line of `emit`'s audited-SHA mismatch refusal is reworded
+  (one fixed line, no interpolation) and the `emit` row of `BINDING.md` section 9 says the same;
+  the refusal condition, message and every transition are unchanged. A fork test that pins the
+  old hint text must follow the new wording.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -415,6 +426,7 @@ convention are in
   forms, new rule 10 fails on an undefined upper-case `<KEY>` placeholder (define the key in the
   template profile, or write the placeholder in lower case), and rule 8 fails on an extra key
   table or a Required key bound to only a placeholder. Fix what it names.
+  Audited-SHA hint (#134): none; wording only.
   Declined-binding examples: none. A fork that trimmed `PROFILE_EXAMPLE_DOCS` to the examples it
   carries can drop that adaptation and take `check-meta-drift.mjs` and its test as they are.
 
