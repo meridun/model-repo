@@ -337,11 +337,10 @@ closes a gap where a pass could look complete while proving nothing.
   right-reason red, then the green, in a **Red-green ledger** in its ADVANCE comment;
   exemptions (behavior-preserving refactor, docs/config-only, not forceable) are stated, never
   implied. Verify checks the ledger against the criteria and re-proves at least one red itself
-  by reverting the implementation in the worktree and restoring it. **Grandfathering is built
-  in, and narrow:** an item that never passed through build, or whose build ADVANCE has neither
-  a baseline section nor a ledger (written under the old prompt), is not bounced for the missing
-  section; verify establishes the red itself and bounces only a test that fails to go red. A
-  build ADVANCE with a baseline but no ledger was written under the rule and is a bounce — so
+  by reverting the implementation in the worktree and restoring it (the one revert-run-restore
+  procedure, in `sdlc/README.md`). **The exemption is narrow:** an item that never passed
+  through build is not bounced for the missing ledger; verify establishes the red itself and
+  bounces only a test that fails to go red. Any build ADVANCE without a ledger is a bounce — so
   omitting the ledger is not a way around it. New code is reverted to a neutral stub, not
   deleted, so the red is an assertion failure rather than an import error.
 - **Spec and tests are fixed (design → build → verify).** Build could otherwise reach green by
@@ -353,12 +352,13 @@ closes a gap where a pass could look complete while proving nothing.
   design. Verify compares the criteria with the snapshot in design's newest ADVANCE (checkbox
   state ignored). It also reviews the diff for deleted, skipped, or loosened pre-existing
   tests. An unsanctioned change of either kind bounces to build; a criterion that was factually
-  wrong continues on to intake through build. **Grandfathering is narrow:** an item whose design
-  ADVANCE carries no snapshot (designed before the rule, or the already-built floor) has the
-  criteria check recorded not applicable rather than bounced.
+  wrong continues on to intake through build. **The exemption is narrow:** an item the
+  already-built floor routed past design has no snapshot, so its criteria check is recorded
+  not applicable rather than bounced.
 - **Evidence at HEAD (ship).** Verify and audit record the branch HEAD SHA they evaluated. Ship
-  bounces to build if the branch carries non-doc commits after the audited SHA (reports with no
-  SHA fall back to comment dates), runs the full suite once when the tree it is about to
+  bounces to build if the branch carries non-doc commits after the audited SHA, or between the
+  verified and audited SHAs (audit applies the same rule to a late push before it ADVANCEs, so
+  it never hands ship a head ship would bounce), and PARKs on a report with no SHA; it runs the full suite once when the tree it is about to
   ship differs from the audited one outside the docs — its own `origin/<DEFAULT_BRANCH>` merge,
   or one already on the branch (a red there pushes the merge and bounces;
   build then merges unconditionally and runs its baseline check on that same tree, so the
