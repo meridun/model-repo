@@ -149,6 +149,10 @@ convention are in
   numbers, reports a supersession cycle and exits 2 on an unreadable docs directory; the
   `superseded` label it needs is documented as dormant until a human creates it. CI also runs on
   `windows-latest`, and `package.json` declares `engines.node >=22`.
+- `check:meta-drift` rule 8 skips a worked example profile when both the example and its
+  binding's directory are absent, so a fork that declined a binding (and so carries neither) can
+  run the guard and its tests unmodified. An example present without its binding, or a binding
+  present without its example, is still checked.
 
 ### Porting notes
 
@@ -411,6 +415,8 @@ convention are in
   forms, new rule 10 fails on an undefined upper-case `<KEY>` placeholder (define the key in the
   template profile, or write the placeholder in lower case), and rule 8 fails on an extra key
   table or a Required key bound to only a placeholder. Fix what it names.
+  Declined-binding examples: none. A fork that trimmed `PROFILE_EXAMPLE_DOCS` to the examples it
+  carries can drop that adaptation and take `check-meta-drift.mjs` and its test as they are.
 
 ## v0.1.0
 

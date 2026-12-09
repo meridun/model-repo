@@ -31,6 +31,7 @@ import {
   NON_KEY_PLACEHOLDERS,
   nonBlankTemplateValues,
   PROFILE_EXAMPLE_DOCS,
+  exampleDocApplies,
   PROFILE_OPTIONAL_KEY_DOCS,
   readSdlcTextFiles,
   referenceSources,
@@ -537,11 +538,27 @@ test('the live example profiles name every template key (rule 8, AC 4)', () => {
     'docs/Development_SdlcProfileExample_AdoFeature.md',
     'docs/Development_SdlcProfileExample_AdoPbi.md',
   ]);
-  for (const doc of PROFILE_EXAMPLE_DOCS) {
+  // A fork that declined a binding carries neither its directory nor its example: skip those.
+  const here = (p) => existsSync(new URL(`../${p}`, import.meta.url));
+  const applies = PROFILE_EXAMPLE_DOCS.filter((d) =>
+    exampleDocApplies({ docExists: here(d.path), bindingExists: here(d.binding) }),
+  );
+  assert.ok(applies.length > 0, 'no worked example applies');
+  for (const doc of applies) {
     const missing = missingOptionalKeys(keys, extractKeyRegion(read(doc.path), doc));
     assert.deepEqual(missing, [], `${doc.path} misses ${missing.join(', ')}`);
   }
-  const doc = PROFILE_EXAMPLE_DOCS[1];
+  const doc = applies[applies.length - 1];
   const dropped = read(doc.path).replace(/GARDEN_FINDINGS/g, 'GARDEN_X');
   assert.deepEqual(missingOptionalKeys(keys, extractKeyRegion(dropped, doc)), ['GARDEN_FINDINGS']);
+});
+
+test('rule 8 skips a worked example only when its binding is absent too', () => {
+  assert.equal(exampleDocApplies({ docExists: false, bindingExists: false }), false);
+  assert.equal(exampleDocApplies({ docExists: true, bindingExists: false }), true);
+  assert.equal(exampleDocApplies({ docExists: false, bindingExists: true }), true);
+  assert.equal(exampleDocApplies({ docExists: true, bindingExists: true }), true);
+  for (const doc of PROFILE_EXAMPLE_DOCS) {
+    assert.match(doc.binding, /^sdlc\/bindings\/[a-z-]+$/);
+  }
 });
