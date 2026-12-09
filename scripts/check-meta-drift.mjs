@@ -34,7 +34,9 @@
  *      guide's table, the gh-issue worked example, the Composability profile
  *      skeleton). A missing doc or region counts as missing every key. The worked
  *      example profiles (`PROFILE_EXAMPLE_DOCS`) must name every Required and
- *      Optional key in their `## Keys` section. When the instance profile
+ *      Optional key in their `## Keys` section; an example whose `binding`
+ *      directory and file are both absent is skipped (a fork that declined that
+ *      binding carries neither). When the instance profile
  *      .sdlc/PROFILE.md exists, every key in any of its key tables (`findKeyTables`)
  *      must also be defined in the template's tables, every key in the template's
  *      Required table must have a Value in the instance profile that is neither
@@ -429,12 +431,30 @@ export function extraKeyTables(text) {
 
 // Worked example profiles whose `## Keys` section must name every Required and Optional key of
 // the template sdlc/PROFILE.md (rule 8, issue #108). Same region shape as
-// `PROFILE_OPTIONAL_KEY_DOCS`.
+// `PROFILE_OPTIONAL_KEY_DOCS`, plus `binding`: the directory of the binding the example is for.
 export const PROFILE_EXAMPLE_DOCS = [
-  { path: 'docs/Development_SdlcProfileExample.md', start: /^## Keys\s*$/, end: /^## / },
-  { path: 'docs/Development_SdlcProfileExample_AdoFeature.md', start: /^## Keys\s*$/, end: /^## / },
-  { path: 'docs/Development_SdlcProfileExample_AdoPbi.md', start: /^## Keys\s*$/, end: /^## / },
+  { path: 'docs/Development_SdlcProfileExample.md', binding: 'sdlc/bindings/gh-issue', start: /^## Keys\s*$/, end: /^## / },
+  { path: 'docs/Development_SdlcProfileExample_AdoFeature.md', binding: 'sdlc/bindings/ado-feature', start: /^## Keys\s*$/, end: /^## / },
+  { path: 'docs/Development_SdlcProfileExample_AdoPbi.md', binding: 'sdlc/bindings/ado-pbi', start: /^## Keys\s*$/, end: /^## / },
 ];
+
+/**
+ * Whether rule 8 checks a worked example. A fork that declined a binding carries neither the
+ * binding directory nor its example, so that example is skipped. An example present without its
+ * binding is still checked, and so is a missing example whose binding is present.
+ */
+export function exampleDocApplies({ docExists, bindingExists }) {
+  return docExists || bindingExists;
+}
+
+async function pathExists(rel) {
+  try {
+    await fs.access(path.join(ROOT, ...rel.split('/')));
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 /** `{ line, match }` (1-based line) for every rule-9 instance path in `text`. */
 export function findInstancePaths(text) {
@@ -818,6 +838,9 @@ async function main() {
         text = await fs.readFile(path.join(ROOT, ...doc.path.split('/')), 'utf8');
       } catch {
         // Missing file — its region is absent, so every key counts as missing.
+      }
+      if (!exampleDocApplies({ docExists: text !== null, bindingExists: await pathExists(doc.binding) })) {
+        continue;
       }
       const missing = missingOptionalKeys(allKeys, text === null ? null : extractKeyRegion(text, doc));
       if (missing.length > 0) {
