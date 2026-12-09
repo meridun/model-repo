@@ -23,7 +23,8 @@ see [`sdlc/README.md`](../sdlc/README.md).
   `lanes/`, `dispatch.md`, `focus.md`, `attended.md`), the bindings (`bindings/*`), the profile
   template (`PROFILE.md`), and the tracker-neutral tools (`tools/`). Keep the path — the gh-issue
   CLI resolves your repo root as three directories above itself, and every pointer in this guide
-  assumes `sdlc/` at the root. You may delete the `bindings/<name>/` directories you don't bind. Doc
+  assumes `sdlc/` at the root. You may delete the `bindings/<name>/` directories you don't bind,
+  and `tools/` when you don't bind the lint ratchet (§ 5); § 10 lists every path you may omit. Doc
   pointers inside `sdlc/` resolve through the `SDLC_DOCS` key and the docs skill through
   `DOCS_SKILL`, so no prompt or binding doc in the tree needs an edit beyond `PROFILE.md`. The one
   exception is the gh-issue CLI's constants, adapted per § 4 and recorded as a declared deviation:
@@ -507,7 +508,8 @@ the prompts, not the list, stay canonical for behavior.
 Upstream sync is manual (see [Development_SdlcComposability.md][dist-model]).
 A re-sync overwrites, from a newer tag (or, on a bare-sha pin, a newer `dev` commit):
 `sdlc/README.md`, `sdlc/lanes/`, `sdlc/dispatch.md`, `sdlc/focus.md`, `sdlc/attended.md`,
-`sdlc/tools/`, `sdlc/bindings/`, and the template `sdlc/PROFILE.md` (only when your filled
+`sdlc/tools/`, `sdlc/bindings/` (only the parts you carry; see *Partial adoption* below), and the
+template `sdlc/PROFILE.md` (only when your filled
 profile is `.sdlc/PROFILE.md`; a fork that filled `sdlc/PROFILE.md` in place diffs it against the
 new template instead of overwriting it). Then:
 
@@ -518,6 +520,21 @@ new template instead of overwriting it). Then:
    since your version.
 
 Your profile and its declared deviations are the only local state.
+
+**Partial adoption.** A fork may omit these paths and still call its `sdlc/` tree verbatim:
+
+- `sdlc/bindings/gh-issue/`, `sdlc/bindings/ado-feature/` and `sdlc/bindings/ado-pbi/`: every
+  binding directory except the one the profile's `BINDING` names. A fork that binds `ado-pbi`
+  also keeps `sdlc/bindings/ado-feature/`, because `ado-pbi` inherits everything it does not
+  restate from it.
+- `sdlc/tools/`, unless the fork binds `LINT_CMD` to the ratchet (§ 5).
+
+A re-sync copies no omitted path back. A link from the tree to an omitted part is dead by
+design and is not drift: leave it as it is and don't rewrite it. The docs tier
+(`docs/Development_Sdlc*.md` and `docs/Development_AgenticSDLC.md`, the profile examples
+included) sits outside the verbatim tree. A fork that copies it for `SDLC_DOCS` may drop the
+docs about bindings it omits and leave their links dead, or edit them; a fork that binds
+`SDLC_DOCS` to upstream's URL avoids the question.
 
 [dist-model]: Development_SdlcComposability.md#distribution-model-hybrid-fork-per-project
 

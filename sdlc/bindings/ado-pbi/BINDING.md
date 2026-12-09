@@ -1,7 +1,9 @@
 # Binding: `ado-pbi` — Azure DevOps, PBI / Task, single repo
 
 > **Status: proposed.** This is the single-repo degenerate form of
-> [`ado-feature`](../ado-feature/BINDING.md) (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2:
+> [`ado-feature`](../ado-feature/BINDING.md) (optional only for a fork that binds neither ADO
+> binding; a fork that carries this binding carries `ado-feature` too, because this one inherits
+> from it) (`<SDLC_DOCS>/Development_SdlcComposability.md` VP2:
 > "the issue is simultaneously the Feature and its only child") for mono-repos and smaller projects
 > where **a single PBI is shippable**. It has no production lineage yet. Everything not stated here
 > is inherited from `ado-feature` verbatim; the first adoption should validate the deltas below and
