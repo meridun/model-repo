@@ -5,7 +5,8 @@ The multi-repo shape: a **Feature** is the deployable unit and authoritative rec
 memory. Distilled from a production read-only-consumer fork (the framework repo could not be
 installed from; agents transcribed this contract into local Copilot agent files and an
 `sdlc.ps1`). Fills the contract in [`../README.md`](../README.md). The single-repo degenerate form
-is [`../ado-pbi/BINDING.md`](../ado-pbi/BINDING.md).
+is [`../ado-pbi/BINDING.md`](../ado-pbi/BINDING.md) (optional: present only when the fork carries
+it).
 
 ## 1. Unit of work
 
