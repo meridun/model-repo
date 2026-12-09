@@ -450,8 +450,9 @@ literal prefix `[NEEDS CLARIFICATION:` **in plain prose**, not a judgment each l
 | [`lanes/ship.md`](lanes/ship.md) | `stage:ship` → `sdlc:shipped` *(closed on merge)* | evidence-at-HEAD gate + docs fan-out + open PR with proof of work |
 | [`tools/check-lint-baseline.mjs`](tools/check-lint-baseline.mjs) | — | tracker-neutral lint ratchet (optional `<LINT_CMD>` binding); optional: present only when the fork carries it |
 
-**Optional parts.** A binding directory the profile does not bind, and `tools/` where the lint ratchet
-is not bound, are optional: a fork may omit them and still call its tree verbatim.
+**Optional parts.** A binding directory the profile does not bind (but keep `ado-feature` for an
+`ado-pbi` fork), and `tools/` where the lint ratchet is not bound, are optional: a fork may omit them and still call its tree
+verbatim.
 A link in this tree to a part the fork omitted is expected to be dead; it needs no edit and is
 not drift. The full list is in `<SDLC_DOCS>/Development_SdlcAdoption.md` § 10.
 
