@@ -1,6 +1,6 @@
 # The work loop: a minimal agent-driven task workflow
 
-**Status: draft for discussion.** Fitted once, on paper, to one live workflow and revised from
+**Status: draft for discussion.** Fitted on paper to three live workflows and revised from
 that. Nothing in `sdlc/` depends on this document yet.
 
 A stage-based loop for any task-based process an agent runs on an owner's behalf: operating an
@@ -18,7 +18,7 @@ One pass works one item through seven steps. Each step has one rule; the rules a
 
 | Step | What happens | The rule |
 |---|---|---|
-| 1. Find | Make the queue true (release what is no longer blocked), then pick the next ready item. | One item per pass. All state lives on the item, so any later session can resume it. |
+| 1. Find | Make the queue true (release what is no longer blocked), then pick the next ready item, or take the one the owner names. | One item per pass. All state lives on the item, so any later session can resume it. |
 | 2. Plan | Decide how the item will be done. | The plan names each effect, the check that will prove it, and whether it can be undone. A playbook can be the plan; a dry run is its best form. |
 | 3. Gate | The owner approves the plan, or the dry run's output. | On by default. The profile's gate rule decides, never the agent's judgment in the moment. |
 | 4. Do | Carry out the plan. | Only what the plan says. A deviation returns to Plan (and to the Gate, if gated). |
@@ -28,10 +28,13 @@ One pass works one item through seven steps. Each step has one rule; the rules a
 
 **Effects.** An item often holds several effects (three downloads, an import, a push). Steps 2 to
 5 repeat for each one, and the gate applies to each effect, not once to the item. Where an effect
-cannot be undone, its check runs on the preview, before Do, as well as after.
+cannot be undone, its check runs on the preview, before Do, as well as after. A change to
+knowledge that steers later passes (a rule, a mapping) is an effect too, and sits in a gate tier.
 
 **Passes and items.** A pass always reaches Close; an item need not finish in one pass. Close
-states where the item stands, and a later pass picks it up from the item alone.
+states where the item stands, and a later pass picks it up from the item alone. A pass that
+changes nothing (a lookup, a report read back) ends at its answer, with nothing to gate, record or
+close.
 
 **The escape.** Any step may stop and hand the item to the owner (`needs-owner`) with a note saying
 what is needed. Questions of judgment — which of two conflicting sources is right, whether a
@@ -67,10 +70,10 @@ What a project states to adopt the loop. A section of the project's agent instru
 
 | Slot | The project's answer |
 |---|---|
-| Tracker | Where items live, and how the next one is chosen. Optionally the goal, and a roadmap that orders the items. |
+| Tracker | Where items live (a tracker, or a tool's own queue), and how the next one is chosen. Optionally the goal, and a roadmap that orders the items. |
 | Instructions | Project rules, plus per-target playbooks where targets differ. |
 | Tools | What the agent may use to act. Where a deterministic tool exists, it is the only way to change state. |
-| Boundary | What the agent must never do or touch, and where data may and may not go. |
+| Boundary | What the agent must never do or touch, and where data may and may not go, the tracker and the record included. |
 | Gate rule | Which kinds of effect are owner-only, and which, if any, run ungated. |
 | Check | What counts as verified, per kind of effect. |
 | Sinks | Where output, knowledge and settled decisions are written. |
