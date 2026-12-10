@@ -48,6 +48,26 @@ for user-facing forks. The shipped template implements the collapsed tail: `ship
 does docs + PR, the human merge **is** the `ready` gate, and `shipping → complete` collapse into
 merge-and-close. Multi-repo forks make the tail explicit; both forms conform.
 
+## Relation to the work loop
+
+This pipeline is one elaboration of the minimal work loop
+([Development_WorkLoop.md](Development_WorkLoop.md)): each loop step becomes a stage with its own
+lane.
+
+| Loop step | Stage here |
+|---|---|
+| Find | intake |
+| Plan | design |
+| Gate | queued |
+| Do | build |
+| Verify | verify, audit |
+| Record, Close | ship |
+
+It adds what unattended, concurrent runs need: locks, a dispatcher, author trust, retry, budget
+caps and an independent audit. The loop describes this pipeline; it is not a dependency. Nothing in
+`sdlc/` reads it, and the spine stays fixed. A work-loop workflow that operates software this
+pipeline builds hands work over one way: it files an issue, which enters at intake.
+
 ## The five invariants that make it safe
 
 1. **One issue per pass, one outcome per pass.** A worker CLAIMs one issue, does the stage's work, and
