@@ -47,5 +47,5 @@ process.
   (9-stage canonical spine), `Development_SdlcProfileExample.md` (worked `gh-issue` profile), `Development_SdlcProfileExample_AdoFeature.md` / `_AdoPbi.md` (worked Azure DevOps profiles);
   the label taxonomy lives in `sdlc/bindings/gh-issue/labels.md`
 - `Development_WorkLoop.md` — draft: the minimal seven-step loop for agent-driven work that is
-  not software development, and how it relates to the SDLC
+  not software development; the rules and blank profile it explains are in `workloop/`
 - `Development_TokenTools.md` — vtk/graphify setup notes, if adopted

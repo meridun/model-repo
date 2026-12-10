@@ -10,19 +10,23 @@ no assumption that software is being built, and none that a software "engine" si
 The loop was extracted from three attended, non-software workflows that had converged on the same
 shape by hand. It is deliberately the smallest thing that still holds the ideas that matter.
 
-## The loop
+## The files
 
-One pass works one item through seven steps. Each step has one rule; the rules are the workflow.
+| File | What it is | When it is read |
+|---|---|---|
+| [`workloop/LOOP.md`](../workloop/LOOP.md) | The rules: seven steps and four standing rules. | Every pass. |
+| [`workloop/PROFILE.md`](../workloop/PROFILE.md) | The blank profile: seven slots a project fills. | When adopting. |
+| This document | Why the rules are what they are, and what to consider beyond them. | When adopting or revising. |
 
-| Step | The rule |
-|---|---|
-| 1. Find | Release what is no longer blocked, then take the next ready item, or the one the owner names. One item per pass. All state lives on the item, so any later session can resume it. |
-| 2. Plan | The plan names each effect, the check that will prove it, and whether it can be undone. A playbook can be the plan; a dry run is its best form. |
-| 3. Gate | The owner approves the plan, or the dry run's output. On by default. The profile's gate rule decides, never the agent's judgment in the moment. |
-| 4. Do | Only what the plan says. A deviation returns to Plan (and to the Gate, if gated). |
-| 5. Verify | Run the check the plan named. It is deterministic or it is the owner. On failure, stop; never adjust a result to make the check pass. |
-| 6. Record | Evidence goes on the item. Knowledge is updated only for a lesson that will recur. Follow-up work becomes a new item, not extra work now. |
-| 7. Close | Leave the item in a true state: done, `needs-owner` or `blocked`. Nothing is left that the next pass would have to guess about. |
+## Adopting
+
+1. Copy `workloop/` verbatim. A later comparison with upstream is then a plain diff.
+2. Make `LOOP.md` always loaded. In Claude Code, add `@workloop/LOOP.md` to `CLAUDE.md`; elsewhere,
+   paste it into the always-loaded instructions. Where the loop is one occasional process in a
+   repository that mostly does other work, load it from a skill instead.
+3. Fill a copy of the profile outside `workloop/`, beside the import.
+
+## Notes on the rules
 
 **Effects.** An item often holds several effects (three downloads, an import, a push). Steps 2 to
 5 repeat for each one, and the gate applies to each effect, not once to the item. Where an effect
@@ -67,20 +71,6 @@ A kind qualifies only when all three hold:
 An ungated effect is still planned, verified and recorded; it skips only the wait for approval. A
 failed check on an ungated effect takes the escape.
 
-## The profile
-
-What a project states to adopt the loop. A section of the project's agent instructions is enough.
-
-| Slot | The project's answer |
-|---|---|
-| Tracker | Where items live (a tracker, or a tool's own queue), and how the next one is chosen. Optionally the goal, and a roadmap that orders the items. |
-| Instructions | Project rules, plus per-target playbooks where targets differ. |
-| Tools | What the agent may use to act. Where a deterministic tool exists, it is the only way to change state. |
-| Boundary | What the agent must never do or touch, and where data may and may not go, the tracker and the record included. |
-| Gate rule | Which kinds of effect are owner-only, and which, if any, run ungated. |
-| Check | What counts as verified, per kind of effect. |
-| Sinks | Where output, knowledge and settled decisions are written. |
-
 ## Optional considerations
 
 Not part of the loop. Add one only when its condition holds, and keep each to a few lines.
@@ -97,5 +87,4 @@ Not part of the loop. Add one only when its condition holds, and keep each to a 
 
 ## Open questions
 
-- Whether the profile needs a template file, or a heading convention is enough.
 - Whether a playbook template belongs here (the per-target playbooks seen so far share headings).
