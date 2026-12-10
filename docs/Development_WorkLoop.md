@@ -14,15 +14,15 @@ shape by hand. It is deliberately the smallest thing that still holds the ideas 
 
 One pass works one item through seven steps. Each step has one rule; the rules are the workflow.
 
-| Step | What happens | The rule |
-|---|---|---|
-| 1. Find | Make the queue true (release what is no longer blocked), then pick the next ready item, or take the one the owner names. | One item per pass. All state lives on the item, so any later session can resume it. |
-| 2. Plan | Decide how the item will be done. | The plan names each effect, the check that will prove it, and whether it can be undone. A playbook can be the plan; a dry run is its best form. |
-| 3. Gate | The owner approves the plan, or the dry run's output. | On by default. The profile's gate rule decides, never the agent's judgment in the moment. |
-| 4. Do | Carry out the plan. | Only what the plan says. A deviation returns to Plan (and to the Gate, if gated). |
-| 5. Verify | Run the check the plan named. | The check is deterministic or it is the owner. On failure, stop; never adjust a result to make the check pass. |
-| 6. Record | Write down what happened. | Evidence goes on the item. Knowledge is updated only for a lesson that will recur. Follow-up work becomes a new item, not extra work now. |
-| 7. Close | Clean up and leave the item in a true state. | Done, `needs-owner` or `blocked` — whichever is so. Nothing is left that the next pass would have to guess about. |
+| Step | The rule |
+|---|---|
+| 1. Find | Release what is no longer blocked, then take the next ready item, or the one the owner names. One item per pass. All state lives on the item, so any later session can resume it. |
+| 2. Plan | The plan names each effect, the check that will prove it, and whether it can be undone. A playbook can be the plan; a dry run is its best form. |
+| 3. Gate | The owner approves the plan, or the dry run's output. On by default. The profile's gate rule decides, never the agent's judgment in the moment. |
+| 4. Do | Only what the plan says. A deviation returns to Plan (and to the Gate, if gated). |
+| 5. Verify | Run the check the plan named. It is deterministic or it is the owner. On failure, stop; never adjust a result to make the check pass. |
+| 6. Record | Evidence goes on the item. Knowledge is updated only for a lesson that will recur. Follow-up work becomes a new item, not extra work now. |
+| 7. Close | Leave the item in a true state: done, `needs-owner` or `blocked`. Nothing is left that the next pass would have to guess about. |
 
 **Effects.** An item often holds several effects (three downloads, an import, a push). Steps 2 to
 5 repeat for each one, and the gate applies to each effect, not once to the item. Where an effect
@@ -33,6 +33,11 @@ knowledge that steers later passes (a rule, a mapping) is an effect too, and sit
 states where the item stands, and a later pass picks it up from the item alone. A pass that
 changes nothing (a lookup, a report read back) ends at its answer, with nothing to gate, record or
 close.
+
+**Nested loops.** Any step may itself be a loop with its own steps, tools and check: a Find that
+scopes and de-duplicates, a Verify that walks each change. Write one down only where its method is
+not the obvious one. An inner loop keeps the outer boundary and gate rule, keeps its state on the
+outer item, and returns one result to its step; its escape is the outer escape.
 
 **The escape.** Any step may stop and hand the item to the owner (`needs-owner`) with a note saying
 what is needed. Questions of judgment — which of two conflicting sources is right, whether a
