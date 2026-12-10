@@ -1,13 +1,11 @@
 # The work loop: a minimal agent-driven task workflow
 
 **Status: draft for discussion.** Fitted on paper to three live workflows and revised from
-that. Nothing in `sdlc/` depends on this document yet.
+that.
 
 A stage-based loop for any task-based process an agent runs on an owner's behalf: operating an
 installed tool on real data, a recurring administrative process, a one-off migration. It carries
 no assumption that software is being built, and none that a software "engine" sits underneath.
-The agentic SDLC ([Development_AgenticSDLC.md](Development_AgenticSDLC.md)) is the same loop with
-every step expanded into a lane; see § Relation to the SDLC.
 
 The loop was extracted from three attended, non-software workflows that had converged on the same
 shape by hand. It is deliberately the smallest thing that still holds the ideas that matter.
@@ -78,31 +76,21 @@ What a project states to adopt the loop. A section of the project's agent instru
 | Check | What counts as verified, per kind of effect. |
 | Sinks | Where output, knowledge and settled decisions are written. |
 
-## Left out on purpose
+## Optional considerations
 
-Locks, dispatch, author trust, retry, budget caps, stage markers, a separate verifier role. They
-earn their cost only when runs are unattended or concurrent, and can be added as optional modules
-when a workflow needs them. The SDLC has all of them because it runs that way.
+Not part of the loop. Add one only when its condition holds, and keep each to a few lines.
 
-## Relation to the SDLC
-
-| Loop step | SDLC stage |
-|---|---|
-| Find | intake |
-| Plan | design |
-| Gate | queued |
-| Do | build |
-| Verify | verify, audit |
-| Record, Close | ship |
-
-The two share vocabulary — owner gates, the escape to a human, evidence on the item — and nothing
-else. The SDLC does not derive from this document, and its spine is not a variation point
-([Development_SdlcComposability.md](Development_SdlcComposability.md)). Where a workflow operates
-software that the SDLC builds, the link between them is one-way: a pass that needs the software
-changed files an item in that software's tracker and stops.
+| Consider | When | Minimum |
+|---|---|---|
+| Knowledge base | Work depends on facts learned in earlier passes. | Where it lives, who may change it, and a date on anything that goes stale. |
+| Doc tiers | Instructions outgrow one file. | Rules always loaded; playbooks loaded per target; deep reference read on request. |
+| Locking | Two agents or sessions can work the tracker at once. | A claim on the item before Do, released at Close. |
+| Hand-off | A pass finds work that belongs to another workflow. | File an item in that workflow's tracker and stop; never act across the boundary. |
+| Unattended runs | No owner is present during a pass. | A gated effect waits; a budget cap and a retry limit end the pass. |
+| Independent check | The doer's own check is not enough. | A second agent or the owner runs Verify. |
+| Undo | An effect is hard to reverse. | A backup before Do, or a log that can be replayed backwards. |
 
 ## Open questions
 
 - Whether the profile needs a template file, or a heading convention is enough.
 - Whether a playbook template belongs here (the per-target playbooks seen so far share headings).
-- Which optional module comes first if a workflow goes unattended: a lock, or a budget cap.

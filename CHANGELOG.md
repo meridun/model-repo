@@ -19,6 +19,10 @@ convention are in
 
 ### Summary
 
+- `docs/Development_AgenticSDLC.md` gains a short "Relation to the work loop" section that links
+  to the new draft `docs/Development_WorkLoop.md`, a minimal loop for agent-driven work that is not
+  software development. No lane, key or command changes. A fork that syncs the SDLC doc copies the
+  loop doc too, or drops the section.
 - Author-trust gate (#17). An issue is eligible, claimable and enrolled only when its author is
   trusted (gh-issue: `authorAssociation` OWNER, MEMBER or COLLABORATOR) or a human added the new
   `sdlc:vouched` label. Comments by untrusted authors are ignored by every CLI marker parser and
