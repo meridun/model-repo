@@ -418,7 +418,9 @@ rewrite, and a cron job can be debugged by pasting the same file into a session.
   security-sensitive finding goes to a private local file, never the tracker or the digest. The
   prompt head gathers the dispatcher's prohibitions in one "The dispatcher never" list, and a
   cycle runs as if unattended: it never asks or waits, and it records a command the harness
-  refused on a digest `refused:` line instead of routing around it.
+  refused on a digest `refused:` line instead of routing around it. Workers report their own
+  refused commands in the result block's optional `refused` array, listed on the same lines; a
+  stalled worker whose outcome command was refused is parked and released, not resumed.
 - **Focused.** [`sdlc/focus.md`](../sdlc/focus.md) runs one ordinary dispatch cycle (same
   maintenance, locks, integrity check, model routing, self-heal, digest) with lane eligibility
   filtered to one issue via `cycle-prep --issue <N>`. Because the dispatcher re-runs a lane
