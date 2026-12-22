@@ -283,7 +283,12 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    unexpected error twice, or a rate limit, a host outage or a network failure stops you from
    reaching the tracker or code host, do not hand-roll an outcome: stop, leave the lock, and set
    the optional `transient` field in your result block (STOP) to the one matching class. The
-   dispatcher decides whether to retry later.
+   dispatcher decides whether to retry later. Likewise, when the harness refuses a command you need
+   to reach the tracker or to EMIT, and you therefore cannot EMIT, no outcome can be recorded, PARK
+   included: do not retry or hand-roll one, stop, leave the lock, and list the command in `refused`
+   (STOP). In the result block `outcome` is then the outcome you could not record, `next_stage` the
+   unchanged lane, and `notes` starts `no outcome recorded`. If you own no claim yet, report IDLE
+   with `refused` set.
 
    A pass that recorded discoveries lists them in the emit body under `### Discoveries`, one
    line each: the title, and the issue it was filed as or noted on, or `overflow` / `unfiled`.
@@ -319,7 +324,15 @@ for *missing inputs* mid-phase: parked items beg for an answer; queued items sit
    - `held_finding` *(optional)*: the detail of a held security-sensitive finding, set only on
      the PARK that holds one (WORK, *Discoveries*). Only the dispatcher reads it: it writes the
      detail to its private sink and never repeats it. Absent means none.
-   - Neither optional field changes how `outcome` or `next_stage` is read.
+   - `refused` *(optional)*: an array, one `{"command": "…", "reason": "…"}` per command the harness
+     refused you this pass (a permission rule, a sandbox, a denied tool); absent or empty means
+     none. `command` is the command as attempted, on one line, with any secret-shaped argument
+     replaced by `<elided>`; `reason` is the harness's one-line refusal; neither ever carries a held
+     finding's detail. A refusal by the binding's own operations is not a harness refusal and does
+     not go here. Never retry the refused effect another way (no other tool, reworded command or
+     shell): skip the step, or PARK if the outcome depends on it, or, when the refused command is
+     one you need to record the outcome, follow EMIT (step 3).
+   - No optional field changes how `outcome` or `next_stage` is read.
    - The block is always the **last** element of the reply, exactly one per reply. A lane a project
      configures to process multiple items in one pass returns an **array** of result objects, one
      per item.

@@ -646,6 +646,14 @@ which compares the main checkout and deletes that run's status capture. A fork o
 binding re-copies the binding, the core prompts and the lane prompts; the `ado-feature` and
 `ado-pbi` bindings apply the same rules by hand.
 
+**Worker-reported refusals (#123).** A change a fork must act on: re-copy `sdlc/README.md` and
+`sdlc/dispatch.md`. The worker JSON result block gained an optional `refused` array, one entry per
+command the harness refused the worker, and the dispatcher lists the entries on the digest's
+`refused:` lines beside its own, never running or retrying one. When a stalled worker reports that
+the refused command was one it needed to record its outcome, the dispatcher does not resume it: it
+parks the issue for human review and releases the lock. Fix the harness rule before lifting that
+park. No binding, profile or CLI change; a worker that sets no `refused` keeps working.
+
 **Instance-layer profile (#86).** Non-breaking. The profile may now live at `.sdlc/PROFILE.md`
 outside the copied tree; when that file exists it takes precedence, and `sdlc/PROFILE.md` ships as
 a blank template. An existing filled `sdlc/PROFILE.md` keeps working unchanged: with no
