@@ -44,30 +44,19 @@ Main-session policy. If you are running **as** one of the role agents below (sco
 mech-executor, executor, verifier, security-executor) or as an SDLC lane worker, ignore this
 section and just do the task you were given.
 
-You are the orchestrator: keep planning, architecture, ambiguity resolution, and final review for
-yourself; delegate execution to the role agents in `.github/agents/`. Spend main-session tokens
-on judgment; route volume work to cheaper executors — quality is protected by verification, not
-by using the biggest model everywhere. Model/effort bindings live in agent frontmatter only.
+You are the orchestrator: planning, architecture, ambiguity resolution and final review stay in the
+main session; execution goes to the role agents in `.github/agents/`, per the list below. Before
+delegating, read and follow `docs/Development_ModelRouting.md` § Orchestration policy: one-shot
+specs, per-delegation `effort`, escalation, verification before done, main-session work, fan-out.
 
-| Role | Delegate when |
-|---|---|
-| `scout` / `Explore` | Search, lookup, or "where/how is X" reconnaissance across more than a couple of files |
-| `mech-executor` | Mechanical, fully-specified work: pattern refactors, convention tests, docs, bulk edits, test runs |
-| `executor` | Implementation needing judgment: features, bug fixes, design-sensitive refactors |
-| `verifier` | Fresh-context verification of non-trivial completed work, before reporting it done |
-| `security-executor` | Anything security-sensitive (authn/authz, secrets, crypto, validation, hardening) — never in the main session |
-
-Rules: spec delegations in one shot (goal, constraints, done-criteria, paths, the *why*); start
-with the cheapest plausible role, escalate one tier after two failures; non-trivial changes get a
-`verifier` pass before "done"; sanity-check before a decision hinges on a single scouted fact.
-Explicit instruction: pass Agent `effort` on every named-role delegation, chosen by difficulty,
-ambiguity, and error cost (frontmatter is the default; `verifier` never below `medium`) and omit
-`model`; ad-hoc subagents must set `model` — never inherit the main-session model. Keep in the
-main session: single-file reads, bounded task-local search, decisions, anything the user asked
-*you* to judge, long-running commands, and a single unknown bug from root cause through first
-fix (no scout-then-executor pipeline). Launch independent agents together in the background and
-collect every result before dependent work; parallel writers each get `isolation: "worktree"`.
-If the harness can't spawn subagents (some Copilot surfaces), apply each role's checklist inline.
+- `scout` / `Explore` — search, lookup, or "where/how is X" reconnaissance across more than a
+  couple of files
+- `mech-executor` — mechanical, fully-specified work: pattern refactors, convention tests, docs,
+  bulk edits, test runs
+- `executor` — implementation needing judgment: features, bug fixes, design-sensitive refactors
+- `verifier` — fresh-context verification of non-trivial completed work, before reporting it done
+- `security-executor` — anything security-sensitive (authn/authz, secrets, crypto, validation,
+  hardening) — never in the main session
 
 ## Tone
 
@@ -94,7 +83,8 @@ or debug code, or when the graph lacks detail or is stale (`docs/Development_Tok
 
 ## Token wrappers
 
-`vtk` (see `docs/Development_TokenTools.md`) is wired at the tool-call (`vtk hooks init`) and/or
-shell (`vtk install`) layer: plain top-level `git`/`gh`/`npm`/`winget`/`choco`/`reg` (hook also
-`grep`/`ls`/`find`) are wrapped. Never prefix `vtk` yourself. Pipes, chains, and all commands where
-`vtk` is not on `PATH` (or `vtk hooks verify` fails) run unwrapped; `vtk show <id>` shows raw output.
+`vtk` (see `docs/Development_TokenTools.md`) is wired at the tool-call layer (`vtk hooks init`)
+and/or shell layer (`vtk install`): plain top-level `git`/`gh`/`npm`/`winget`/`choco`/`reg`
+(hook also `grep`/`ls`/`find`) are wrapped automatically. Never prefix `vtk` yourself — no
+double-wrapping. Pipes and chains run unwrapped by design; `vtk show <id>` recovers raw output.
+Where `vtk` is not on `PATH` (or `vtk hooks verify` fails), commands run unwrapped.

@@ -23,7 +23,8 @@
  *      committed CRLF file would make every checkout's bytes machine-dependent.
  *      Skipped (with a note) outside a git checkout.
  *   6. copilot-instructions.md (L1) exceeding the L1 length cap stated in L1
- *      itself and in `proj-doc-tiers`. Same line count as rule 3.
+ *      itself and in `proj-doc-tiers`. Same line count as rule 3. Also warns, without
+ *      failing, at `L1_LINE_WARN` lines or more.
  *   7. The clarification-marker anchor (`[NEEDS CLARIFICATION:`) missing from
  *      sdlc/README.md (which defines it) or the intake/design lane prompts
  *      (which enforce it), or the mention-rule anchor (`mention, not a marker`)
@@ -89,6 +90,8 @@ export const SKILL_LINE_CAP = 400;
 
 // L1 length cap declared in copilot-instructions.md and proj-doc-tiers.
 export const L1_LINE_CAP = 100;
+// Soft L1 threshold: a warning only, never a failure.
+export const L1_LINE_WARN = 95;
 
 // Literal anchor of the clarification marker defined in sdlc/README.md (issue #29).
 export const CLARIFICATION_MARKER = '[NEEDS CLARIFICATION:';
@@ -535,6 +538,18 @@ export function exceedsLineCap(raw, cap) {
   return fileLineCount(raw) > cap;
 }
 
+/** Warning text when L1 has `warnAt` lines or more, else null. Never a failure. */
+export function l1HeadroomWarning(raw, warnAt = L1_LINE_WARN, cap = L1_LINE_CAP) {
+  const count = fileLineCount(raw);
+  if (count < warnAt) {
+    return null;
+  }
+  return (
+    `.github/copilot-instructions.md: ${count} lines, at or above the L1 warning threshold of ${warnAt} ` +
+    `(cap ${cap}). Move detail to an L2 skill or L3 doc before the cap is hit (see proj-doc-tiers).`
+  );
+}
+
 /** Extract the unique set of proj-* reference tokens from text. */
 export function extractRefs(text) {
   return new Set(text.match(REF_RE) ?? []);
@@ -673,6 +688,7 @@ export async function referenceSources() {
 
 async function main() {
   const errors = [];
+  const warnings = [];
 
   // Rule 1: agent shim body size.
   for (const file of await listFiles(AGENTS_DIR, (n) => n.endsWith('.agent.md'))) {
@@ -765,6 +781,11 @@ async function main() {
       `${path.relative(ROOT, COPILOT_INSTRUCTIONS)}: ${fileLineCount(l1Raw)} lines exceeds the L1 cap of ` +
         `${L1_LINE_CAP}. Move detail to an L2 skill or L3 doc and leave a pointer (see proj-doc-tiers).`,
     );
+  }
+
+  const headroomWarning = l1Raw === null ? null : l1HeadroomWarning(l1Raw);
+  if (headroomWarning !== null) {
+    warnings.push(headroomWarning);
   }
 
   // Rule 7: clarification-marker anchor present in the core files that define/enforce it.
@@ -881,6 +902,10 @@ async function main() {
           'Define the key in the template, or write the placeholder in lower case (e.g. <issue#>).',
       );
     }
+  }
+
+  for (const w of warnings) {
+    console.warn(`Warning: ${w}`);
   }
 
   if (errors.length > 0) {

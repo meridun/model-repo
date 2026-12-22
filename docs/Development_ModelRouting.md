@@ -10,7 +10,8 @@ configuration is **repo-committed and shared** rather than per-machine global.
 > the `executor` move to sonnet). To re-sync with upstream, diff its
 > `templates/agents/` against `.github/agents/*.agent.md` and its
 > `templates/claude-md.orchestration.md` against the `## Orchestration` section of
-> `.github/copilot-instructions.md`, then bump this pin. The frontier model
+> `.github/copilot-instructions.md` and this doc's `## Orchestration policy (moved from L1)`
+> section together, then bump this pin. The frontier model
 plans, decides, and reviews in the main session; cheaper models execute volume work through role
 agents. Quality is protected by fresh-context verification, not by using the biggest model
 everywhere.
@@ -42,6 +43,28 @@ named role — that would override the role's routing.
 Bindings are **aliases** (`haiku`/`sonnet`/`opus`), never pinned IDs, and live in exactly one
 frontmatter line per agent file — the policy text never names a model, so tier deprecations and
 plan changes are a one-line edit (or none).
+
+## Orchestration policy (moved from L1)
+
+The L1 `## Orchestration` section (`.github/copilot-instructions.md`) points here, so this text
+binds the main session exactly as it did in L1.
+
+You are the orchestrator: keep planning, architecture, ambiguity resolution, and final review for
+yourself; delegate execution to the role agents in `.github/agents/`. Spend main-session tokens
+on judgment; route volume work to cheaper executors — quality is protected by verification, not
+by using the biggest model everywhere. Model/effort bindings live in agent frontmatter only.
+
+Rules: spec delegations in one shot (goal, constraints, done-criteria, paths, the *why*); start
+with the cheapest plausible role, escalate one tier after two failures; non-trivial changes get a
+`verifier` pass before "done"; sanity-check before a decision hinges on a single scouted fact.
+Explicit instruction: pass Agent `effort` on every named-role delegation, chosen by difficulty,
+ambiguity, and error cost (frontmatter is the default; `verifier` never below `medium`) and omit
+`model`; ad-hoc subagents must set `model` — never inherit the main-session model. Keep in the
+main session: single-file reads, bounded task-local search, decisions, anything the user asked
+*you* to judge, long-running commands, and a single unknown bug from root cause through first
+fix (no scout-then-executor pipeline). Launch independent agents together in the background and
+collect every result before dependent work; parallel writers each get `isolation: "worktree"`.
+If the harness can't spawn subagents (some Copilot surfaces), apply each role's checklist inline.
 
 ## Dual-harness behavior
 
@@ -79,9 +102,10 @@ haiku only after several clean cycles have been observed.
 Safe. A user-level pilotfish install and this repo-level setup stack: Claude Code loads both
 user and project agents; on a name collision (`scout`, `executor`, …) the **project-level agent
 wins**, which is what you want — the repo's versions know about the project's skills and
-graphify. The global policy block and this repo's `## Orchestration` section say the same thing,
-so duplication is harmless. If drift between them ever confuses sessions, prefer deleting the
-global copy on machines that mostly work in template-derived repos.
+graphify. The global policy block and this repo's L1 `## Orchestration` section, together with
+`## Orchestration policy (moved from L1)` above, say the same thing, so duplication is harmless. If
+drift between them ever confuses sessions, prefer deleting the global copy on machines that mostly
+work in template-derived repos.
 
 ## Escalation rule
 
