@@ -21,7 +21,7 @@ everywhere.
 | Layer | pilotfish (global) | This template (project) |
 |---|---|---|
 | Roles | `~/.claude/agents/*.md` | `.github/agents/*.agent.md` (canonical) → synced to `.claude/agents/` |
-| Policy | `~/.claude/CLAUDE.md` block | `## Orchestration` in `.github/copilot-instructions.md` (loaded by both Copilot and Claude Code via the `CLAUDE.md` @-include) |
+| Policy | `~/.claude/CLAUDE.md` block | `## Orchestration` in `.github/copilot-instructions.md` (loaded by both Copilot and Claude Code via the `CLAUDE.md` @-include), with the full delegation rules in [Orchestration policy](#orchestration-policy-moved-from-l1) below |
 | Machine | `~/.claude/settings.json` (`model: best`, `fallbackModel`) | **Deliberately not in the repo** — main-session model choice and fallback chains are per-user/per-machine; committing them would fight teammates' plans and managed policies. Set them in your own `~/.claude/settings.json`. |
 
 ## The six roles
