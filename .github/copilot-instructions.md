@@ -48,9 +48,9 @@ You are the orchestrator: planning, architecture, ambiguity resolution and final
 main session; execution goes to the role agents in `.github/agents/`, per the list below. Before
 delegating, read and follow `docs/Development_ModelRouting.md` § Orchestration policy: one-shot
 specs, per-delegation `effort`, escalation, verification before done, main-session work, fan-out.
+If the harness can't spawn subagents (some Copilot surfaces), apply each role's checklist inline.
 
-- `scout` / `Explore` — search, lookup, or "where/how is X" reconnaissance across more than a
-  couple of files
+- `scout` / `Explore` — search or "where/how is X" lookup across more than a couple of files
 - `mech-executor` — mechanical, fully-specified work: pattern refactors, convention tests, docs,
   bulk edits, test runs
 - `executor` — implementation needing judgment: features, bug fixes, design-sensitive refactors
