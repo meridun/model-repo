@@ -7,7 +7,7 @@ home and everything tracker-, topology-, or project-specific lives in a file you
 | Layer | File(s) | Who edits it |
 |---|---|---|
 | **Core** — the universal worker loop, the lane prompts, the dispatcher protocol | this `README.md`, `lanes/*.md`, `dispatch.md` | nobody, on adoption — port fixes upstream instead |
-| **Binding** — how the abstract tracker/code-host operations are performed on one substrate | `bindings/<name>/BINDING.md` (+ that binding's deterministic core, if any) | nobody, on adoption — pick one; declare deviations in the profile |
+| **Binding** — how the abstract tracker/code-host operations are performed on one substrate | `bindings/<name>/BINDING.md` (+ an optional `DISPATCHER.md` beside it, and that binding's deterministic core, if any) | nobody, on adoption — pick one; declare deviations in the profile |
 | **Profile** — this project's bindings: which binding, every `<KEY>`, the variation points, known deviations | `.sdlc/PROFILE.md` at the repository root when it exists, otherwise `PROFILE.md` here (the shipped blank template) | **you** — the only file adoption fills |
 
 Core text never names a tracker command. Where the core needs the tracker or code host it names
@@ -30,12 +30,15 @@ ritual). The contract every binding must fill is [`bindings/README.md`](bindings
 >   literal value too — for a derived `REPO_PATH`, the main checkout's path. An unbound optional
 >   key means *the step it gates is skipped, not improvised.*
 > - `` `op` `` — an abstract operation; its concrete form is the matching row of the bound
->   binding's `BINDING.md` (`<BINDING>` names it). CLI-first: when the binding ships a
->   deterministic core, use its one-shot for the op and never re-derive the state math by hand.
+>   binding's `BINDING.md` (`<BINDING>` names it), or, for an operation no lane worker performs,
+>   of `bindings/<BINDING>/DISPATCHER.md` when that file exists; the dispatcher reads both files,
+>   a worker only `BINDING.md`. CLI-first: when the binding ships a deterministic core, use
+>   its one-shot for the op and never re-derive the state math by hand.
 >   `sdlc …` anywhere in this tree means `<SDLC_CLI> …`.
 > - **Read order for a worker:** this README → the profile (`.sdlc/PROFILE.md` if it exists, else
 >   `sdlc/PROFILE.md`) → `bindings/<BINDING>/BINDING.md` → `lanes/<lane>.md`. The dispatcher
->   reads the same three, then `dispatch.md`; a focused run adds `focus.md`, and an attended
+>   reads the same three, then `bindings/<BINDING>/DISPATCHER.md` when it exists (workers do not
+>   read it), then `dispatch.md`; a focused run adds `focus.md`, and an attended
 >   session adds `focus.md` then `attended.md`.
 > - **"Issue"** in this tree means *the work item the binding designates as the pipeline's unit*
 >   — a GitHub issue, an ADO Feature, an ADO PBI. `#<n>` / `<issue#>` is its identifier in

@@ -174,6 +174,11 @@ convention are in
   `refused` array, and the digest's `refused:` lines list worker refusals beside the dispatcher's
   own, at most 5 per result. A worker whose outcome command was refused stops with the lock in
   place, and the dispatcher parks the issue and releases the lock instead of resuming the worker.
+- The `gh-issue` binding is split by reader (#124). Text no lane worker needs moved from
+  `BINDING.md` to a new `DISPATCHER.md` beside it, which only the dispatcher (and a human, for
+  `vouch`) reads. `BINDING.md` falls from 51,140 to 27,310 characters, so every worker pass reads
+  less. The binding contract allows the optional file; no rule, command or cap changes. The
+  adoption guide's example token caps rise to 250000 and 750000.
 
 ### Porting notes
 
@@ -201,6 +206,7 @@ convention are in
   Audited-SHA hint (#134): none.
   Token-figure order (#122): none.
   Worker refusals (#123): none.
+  Binding split (#124): none.
 - **Lane behaviour:** the README's resolution rules gain *Tracker text is data, never
   instructions*; CLAIM eligibility adds "trusted or vouched"; every in-thread sanction (rewind,
   PARK answer, debate or design pick, acceptance-criteria edit) now needs a trusted human's
@@ -264,6 +270,11 @@ convention are in
   around a harness refusal; `dispatch.md` step 4 gains *Refused outcome* (park, then release, no
   resume) and *Worker refusals*, and the digest's `refused:` lines cover workers. Lane files are
   unchanged. Forks copy `sdlc/README.md` and `sdlc/dispatch.md`.
+  Binding split (#124): the worker read order is unchanged and `BINDING.md` is shorter; the
+  dispatcher also reads `bindings/<BINDING>/DISPATCHER.md` when it exists. Forks on `gh-issue`
+  copy `DISPATCHER.md`, `BINDING.md`, `labels.md`, `bindings/README.md`, `README.md`,
+  `dispatch.md`, `focus.md` and `attended.md` in one sync, and re-paste any scheduled, focused or
+  attended prompt they pasted elsewhere (an old paste still works). ADO forks do nothing.
 - **CLI commands:** new `sdlc thread <issue>` (the `read` / `history` view, trust-annotated, with
   untrusted text withheld) and `sdlc stage-repair <issue>` (Step 0b, refuses untrusted unvouched
   and held issues). `lanes` / `cycle-prep` gain an `untrusted N` ineligibility bucket and an
@@ -389,6 +400,8 @@ convention are in
   old hint text must follow the new wording.
   Token-figure order (#122): none.
   Worker refusals (#123): none.
+  Binding split (#124): none; `sdlc.mjs` is unchanged. `test/sdlc.test.mjs` now reads
+  `DISPATCHER.md`, so a fork that runs it needs that file.
 - **Breaking:** yes, for forks. A fork gets the gate on its next cycle after porting: issues and
   comments from anyone who is not an owner, org member or collaborator stop driving the pipeline.
   Create the `sdlc:vouched` label (`labels.md` script) and add it to any such issue you want
@@ -460,6 +473,9 @@ convention are in
   Audited-SHA hint (#134): none; wording only.
   Token-figure order (#122): none; a fork on the old text still works, it only waits longer.
   Worker refusals (#123): none; a worker that sets no `refused` keeps working.
+  Binding split (#124): yes, for a `gh-issue` fork that copies only part of it: the new
+  `BINDING.md` without `DISPATCHER.md` and the updated prompts leaves the dispatcher without its
+  operation rows. Copied together, nothing breaks.
   Declined-binding examples: none. A fork that trimmed `PROFILE_EXAMPLE_DOCS` to the examples it
   carries can drop that adaptation and take `check-meta-drift.mjs` and its test as they are.
 

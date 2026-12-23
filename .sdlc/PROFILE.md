@@ -84,7 +84,8 @@ three cap keys, that cap is not applied; `dispatch.md` per-lane step 5 holds wha
   expected, not a fault.
 - **VP5 quality bars:** the commands above; no linter, so the lint gate is the two static
   checks; `KNOWN_ENV_LIMITS` declares the prompt-only substitute for the real run.
-- **Deterministic core:** `<SDLC_CLI>` owns every operation `BINDING.md` marks **CLI**.
+- **Deterministic core:** `<SDLC_CLI>` owns every operation `BINDING.md` or `DISPATCHER.md` marks
+  **CLI**.
 - **Self-hosting:** this repo is the canonical spec, so the pipeline edits its own prompts and
   CLI. `SDLC_CLI` is pinned to the main checkout (`<REPO_PATH>`, which the dispatcher resolves to
   an absolute path) so a worker never executes its branch's unmerged CLI. Issues that change the

@@ -11,8 +11,9 @@ run.
 
 This file is the canonical, reviewable copy; the scheduled task is a thin pointer that reads it and
 executes one pass. Tracker and code-host operations are named in backticks (`snapshot`,
-`lock-age`, `reap`, …) and performed per `bindings/<BINDING>/BINDING.md`; the git-side steps are
-runtime, not binding, and are spelled out here.
+`lock-age`, `reap`, …) and performed per `bindings/<BINDING>/BINDING.md` and, when it exists,
+`bindings/<BINDING>/DISPATCHER.md`; the git-side steps are runtime, not binding, and are spelled
+out here.
 
 > **Session orchestration layers.** If a user-level or project-level orchestration policy is loaded
 > into the session, this prompt's topology and model routing override it for the dispatch cycle: no
@@ -43,9 +44,9 @@ design, build, verify, audit, ship
 (Agent tool, `subagent_type: <WORKER_AGENT>` — deliberately has no Agent tool, so workers cannot
 delegate): workers share no context with you or with each other; the issue's evidence record is
 the only state that carries between stages. Never work an issue yourself. Read the profile
-(`.sdlc/PROFILE.md` at the repository root if that file exists, otherwise `sdlc/PROFILE.md`) and
-`bindings/<BINDING>/BINDING.md` first — they resolve every `<KEY>` and every backticked operation
-below. Where the profile binds a key to a derivation rule rather than a literal (e.g. `REPO_PATH`
+(`.sdlc/PROFILE.md` at the repository root if that file exists, otherwise `sdlc/PROFILE.md`),
+`bindings/<BINDING>/BINDING.md`, and `bindings/<BINDING>/DISPATCHER.md` when it exists, first —
+they resolve every `<KEY>` and every backticked operation below. Where the profile binds a key to a derivation rule rather than a literal (e.g. `REPO_PATH`
 as the first entry of `git worktree list`), resolve it once now and inline the literal value
 wherever this prompt passes the key on, including each worker prompt.
 

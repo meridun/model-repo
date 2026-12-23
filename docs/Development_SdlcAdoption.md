@@ -139,9 +139,9 @@ does):
 | `SDLC_DOCS` | directory or URL prefix holding the framework's reference docs (`Development_Sdlc*.md`, `Development_AgenticSDLC.md`); every doc pointer inside `sdlc/` is written `<SDLC_DOCS>/<file>`. Bind without a trailing slash; the pointers add the `/`. Bind your local copy or upstream's URL; leave unbound to skip those pointers; for upstream's URL prefer the `vX.Y.Z` tag your `SPEC_VERSION` pins once tags exist | `docs` · `https://github.com/meridun/model-repo/blob/dev/docs` |
 | `DOCS_SKILL` | *(ship)* name of the installed docs-tiers skill whose naming/sizing/placement rules the docs fan-out applies inline; leave unbound to skip that clause | `acme-doc-tiers` |
 | `LESSONS_DIR` | *(ship writes, design reads)* lessons store, one file per issue that bounced or parked on its way through (`<LESSONS_DIR>/<issue#>.md`: Issue, Paths, Failure class, Lesson — format in `sdlc/lanes/ship.md`); design applies or rejects the entries overlapping its touched paths in the plan's **Lessons** line. Bind without a trailing slash; the pointers add the `/`. Leave unbound for no behavior change; binding it also makes ship's evidence gate treat the directory as docs, so bind a docs-only directory (never one that holds executable code) | `docs/lessons` |
-| `PASS_TOKEN_CAP` | *(dispatch)* one worker pass's token ceiling, judged as it ends | `100000` |
+| `PASS_TOKEN_CAP` | *(dispatch)* one worker pass's token ceiling, judged as it ends | `250000` |
 | `PASS_DURATION_CAP_MIN` | *(dispatch)* minutes a worker pass may run before it is stopped | `45` |
-| `CYCLE_TOKEN_CAP` | *(dispatch)* token total after which a cycle spawns no worker | `500000` |
+| `CYCLE_TOKEN_CAP` | *(dispatch)* token total after which a cycle spawns no worker | `750000` |
 | `TOKEN_TOOL` | shell-output compactor — either an explicit prefix on every command, or a transparent shell wrapper (see `.github/agents/sdlc-worker.agent.md` for the two binding modes) | `tok` |
 | `VERIFY_STANCE` | *(verify)* an extra review stance or checklist the lane applies **inline**, never spawned or delegated; leave unbound to skip that clause | `the verifier role's checklist in .claude/agents/verifier.md` |
 | `AUDIT_STANCE` | *(audit)* an extra review stance or checklist the lane applies **inline**, adversarially, never spawned or delegated; leave unbound to skip that clause | `OWASP ASVS L1 checklist in docs/Security.md` |
@@ -340,9 +340,10 @@ this way before automating.
 Register a recurring task whose body is a **thin pointer** to `dispatch.md`, e.g.:
 
 > Read `<REPO_PATH>/sdlc/dispatch.md` (with the profile — `.sdlc/PROFILE.md` if that file exists,
-> otherwise `sdlc/PROFILE.md` — and the bound `sdlc/bindings/<BINDING>/BINDING.md`) and execute
-> one dispatch cycle for the `<PROJECT>` project: spawn one `<WORKER_AGENT>` subagent per
-> non-empty lane as the file directs. The file is the canonical prompt; follow it exactly.
+> otherwise `sdlc/PROFILE.md` — the bound `sdlc/bindings/<BINDING>/BINDING.md`, and
+> `sdlc/bindings/<BINDING>/DISPATCHER.md` when it exists) and execute one dispatch cycle for the
+> `<PROJECT>` project: spawn one `<WORKER_AGENT>` subagent per non-empty lane as the file directs.
+> The file is the canonical prompt; follow it exactly.
 
 When you register or paste a prompt that names `<REPO_PATH>` (this pointer, or the prompts in
 `dispatch.md`, `focus.md` and `attended.md`) and the profile binds `REPO_PATH` to a derivation
@@ -688,7 +689,19 @@ must never write a security-sensitive finding to the file, because the filed tex
 text. Retiring lint-ratchet entries is a possible detector for forks that bind
 `LINT_RATCHET_CMD`; none ships. The `ado-feature` and `ado-pbi` bindings have no `garden` op, so
 Step 0c is skipped there. A fork re-copies `dispatch.md`, `README.md`, the template `PROFILE.md`,
-`bindings/README.md`, its binding and, on `gh-issue`, `sdlc.mjs` and `labels.md`.
+`bindings/README.md`, its binding and, on `gh-issue`, `DISPATCHER.md`, `sdlc.mjs` and `labels.md`.
+
+**Binding split by reader (#124).** A change a fork on `gh-issue` must act on. Text no lane worker
+needs moved out of `sdlc/bindings/gh-issue/BINDING.md` into a new `DISPATCHER.md` beside it, so
+each worker pass reads less; the dispatcher reads both files. No rule, command or key changed.
+Copy `DISPATCHER.md` together with `BINDING.md`, `labels.md`, `bindings/README.md`, `README.md`,
+`dispatch.md`, `focus.md` and `attended.md` in one sync: the new `BINDING.md` without the rest
+leaves the dispatcher without its operation rows. A fork that runs `test/sdlc.test.mjs` needs
+`DISPATCHER.md` too. If you pasted the scheduled, focused or attended prompt somewhere, re-paste
+it; an old paste still works, because `dispatch.md` itself names the file. The example cap values
+in § 3 rose to 250000 and 750000, above a measured median design pass and full tail; your own
+values are yours to keep. The `ado-feature` and `ado-pbi` bindings have no such file, and their
+forks have nothing to do.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
