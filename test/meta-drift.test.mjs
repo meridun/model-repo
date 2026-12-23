@@ -27,6 +27,8 @@ import {
   instanceNeutralityErrors,
   isTextContent,
   L1_LINE_CAP,
+  L1_LINE_WARN,
+  l1HeadroomWarning,
   missingOptionalKeys,
   NON_KEY_PLACEHOLDERS,
   nonBlankTemplateValues,
@@ -110,6 +112,37 @@ test('exceedsLineCap passes at the limit and fails one line over', () => {
 test('line caps match the limits the doc tiers state', () => {
   assert.equal(L1_LINE_CAP, 100);
   assert.equal(SKILL_LINE_CAP, 400);
+});
+
+test('the L1 warning threshold is 95, below the hard cap', () => {
+  assert.equal(L1_LINE_WARN, 95);
+  assert.ok(L1_LINE_WARN < L1_LINE_CAP);
+});
+
+test('l1HeadroomWarning is null below the warning threshold', () => {
+  assert.equal(l1HeadroomWarning(lines(1)), null);
+  assert.equal(l1HeadroomWarning(lines(L1_LINE_WARN - 1)), null);
+});
+
+test('l1HeadroomWarning names the count and threshold from the threshold to the cap', () => {
+  for (const n of [L1_LINE_WARN, L1_LINE_CAP]) {
+    const warning = l1HeadroomWarning(lines(n));
+    assert.equal(typeof warning, 'string');
+    assert.ok(warning.includes(`${n} lines`), warning);
+    assert.ok(warning.includes(`threshold of ${L1_LINE_WARN}`), warning);
+  }
+});
+
+test('over the cap, the L1 warning and the cap failure are independent', () => {
+  const raw = lines(L1_LINE_CAP + 1);
+  assert.equal(typeof l1HeadroomWarning(raw), 'string');
+  assert.equal(exceedsLineCap(raw, L1_LINE_CAP), true);
+});
+
+test('no line in the live L1 file is wider than 100 characters', () => {
+  const raw = readFileSync(path.join(REPO_ROOT, '.github', 'copilot-instructions.md'), 'utf8');
+  const wide = raw.split(/\r?\n/).flatMap((line, i) => (line.length > 100 ? [i + 1] : []));
+  assert.deepEqual(wide, []);
 });
 
 test('the live L1 file is within the L1 cap', () => {
