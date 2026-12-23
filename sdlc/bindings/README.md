@@ -2,7 +2,8 @@
 
 A **binding** is how the core's abstract tracker and code-host operations are performed on one
 substrate. The core (`../README.md`, `../lanes/*.md`, `../dispatch.md`) names operations in
-backticks; the bound binding's `BINDING.md` says what each one is *here*. A project binds exactly
+backticks; the bound binding's `BINDING.md` (with its optional `DISPATCHER.md`, below) says what
+each one is *here*. A project binds exactly
 one (`<BINDING>` in `PROFILE.md`) and declares any deviation from it in the profile.
 
 Each binding directory is optional: a fork carries the one its profile binds (a fork that binds
@@ -18,7 +19,24 @@ fork omitted is expected to be dead and needs no edit.
 A new binding is a new directory with a `BINDING.md` that fills every row below. Nothing in the
 core changes.
 
+## The optional `DISPATCHER.md`
+
+Every lane worker reads `BINDING.md` in full on every pass, so a binding may keep content no lane
+worker needs in a `DISPATCHER.md` beside it. The dispatcher reads both files; a worker reads only
+`BINDING.md`. Where the file exists:
+
+- each operation below has its row in exactly one of the two files;
+- every operation or command a lane worker performs, and every rule it relies on, is in
+  `BINDING.md`, whichever table below lists the operation (gh-issue keeps `release` there, because
+  a worker drops its own lock when `git worktree add` fails);
+- `BINDING.md` lists the operations that moved, and no text in it sends a worker to the other file.
+
+Without the file, everything stays in `BINDING.md`.
+
 ## What every `BINDING.md` must state
+
+Where the binding has a `DISPATCHER.md`, the parts of these items that only the dispatcher or a
+human needs may be stated there instead.
 
 1. **Unit of work** — which tracker item is the pipeline's "issue", and how it is identified.
 2. **Spine form** — collapsed tail (ship opens the PR, merge closes) or explicit

@@ -8336,9 +8336,9 @@ describe('trust park and vouch (#88)', () => {
       assert.ok(!/\r|\n/.test(body));
     });
 
-    it('BINDING.md quotes it byte-identically on its own line inside a fenced block', () => {
+    it('DISPATCHER.md quotes it byte-identically on its own line inside a fenced block', () => {
       const binding = fs.readFileSync(
-        fileURLToPath(new URL('../sdlc/bindings/gh-issue/BINDING.md', import.meta.url)), 'utf8',
+        fileURLToPath(new URL('../sdlc/bindings/gh-issue/DISPATCHER.md', import.meta.url)), 'utf8',
       );
       const lines = binding.split(/\r?\n/).map((l) => l.trim());
       const at = lines.indexOf(TRUST_PARK_COMMENT);

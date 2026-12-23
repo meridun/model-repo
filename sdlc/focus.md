@@ -45,7 +45,8 @@ You are running a **focused SDLC dispatch** for the `<PROJECT>` project, for iss
 Repository (local working directory): `<REPO_PATH>`
 
 Read `sdlc/README.md`, the profile (`.sdlc/PROFILE.md` if that file exists, otherwise
-`sdlc/PROFILE.md`), and `sdlc/bindings/<BINDING>/BINDING.md`, then
+`sdlc/PROFILE.md`), `sdlc/bindings/<BINDING>/BINDING.md`, and
+`sdlc/bindings/<BINDING>/DISPATCHER.md` when it exists, then
 [`sdlc/dispatch.md`](dispatch.md), and execute ONE dispatch cycle exactly as it specifies — it is
 binding in full — with only these deltas:
 
