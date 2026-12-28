@@ -179,6 +179,9 @@ convention are in
   `vouch`) reads. `BINDING.md` falls from 51,140 to 27,310 characters, so every worker pass reads
   less. The binding contract allows the optional file; no rule, command or cap changes. The
   adoption guide's example token caps rise to 250000 and 750000.
+- The gh-issue CLI tests are split by area (#149). `test/sdlc.test.mjs` becomes one
+  `test/sdlc-<area>.test.mjs` file per area plus the shared `test/sdlc-helpers.mjs`, so one area's
+  tests can run alone. A pure move: no assertion, fixture value or test name changes.
 - A read-cost report (#148). `npm run report:read-cost` (`scripts/report-read-cost.mjs`) lists the
   files the dispatcher, a focused run, an attended session and each lane worker load, with their
   lines and characters. It is a report, not a gate. `docs/Development_AgenticSDLC.md` records the
@@ -406,8 +409,12 @@ convention are in
   old hint text must follow the new wording.
   Token-figure order (#122): none.
   Worker refusals (#123): none.
-  Binding split (#124): none; `sdlc.mjs` is unchanged. `test/sdlc.test.mjs` now reads
-  `DISPATCHER.md`, so a fork that runs it needs that file.
+  Binding split (#124): none; `sdlc.mjs` is unchanged. The binding tests now read
+  `DISPATCHER.md`, so a fork that runs them needs that file.
+  Binding tests split by area (#149): none; `sdlc.mjs` is unchanged. A fork that carries the
+  binding tests copies `test/sdlc-*.test.mjs` and `test/sdlc-helpers.mjs`, deletes the old
+  `test/sdlc.test.mjs` (left in place, it runs every test twice), and re-applies its own
+  additions to the matching new file.
   Read-cost report (#148): none; `sdlc.mjs` is unchanged. `test/binding-split.test.mjs` now
   imports `scripts/report-read-cost.mjs`, which imports `scripts/check-meta-drift.mjs`, so a fork
   that copies that test needs both scripts.

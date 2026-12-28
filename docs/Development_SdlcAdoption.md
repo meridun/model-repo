@@ -201,11 +201,13 @@ maintenance lock, and claim-verify race check deterministic — the agent suppli
 spawn, what to write in comments), the CLI supplies the state math. The pure helpers are exported
 and the gh/git executors injectable, so you can unit-test your adaptations without touching GitHub.
 
-**Binding tests.** The binding's tests are `test/sdlc.test.mjs` plus its fixture
-`test/fixtures/issue-46-body.md`. Both live outside `sdlc/`, so copy both to the same paths in your
-repo: the test imports `../sdlc/bindings/gh-issue/sdlc.mjs` and reads the fixture from the
-`fixtures/` directory beside itself, and without the fixture one test fails. Run them with
-`node --test test/sdlc.test.mjs`.
+**Binding tests.** The binding's tests are `test/sdlc-*.test.mjs` (one file per area), the helper
+module they share, `test/sdlc-helpers.mjs`, and the fixture `test/fixtures/issue-46-body.md`. All
+live outside `sdlc/`, so copy the whole set to the same paths in your repo: the tests import
+`../sdlc/bindings/gh-issue/sdlc.mjs` and `./sdlc-helpers.mjs` and read the fixture from the
+`fixtures/` directory beside themselves, and without the fixture one test fails. Run them with
+`node --test "test/sdlc-*.test.mjs"`, or one area with its own file name
+(`node --test test/sdlc-claim.test.mjs`).
 
 The dependency gate needs `gh` ≥ 2.86 (§ 0; native issue-dependency fields in GraphQL) and a
 token with `repo` scope; on a failure the `lanes` / `cycle-prep` report says
@@ -516,7 +518,8 @@ new template instead of overwriting it). Then:
 
 1. Re-apply the `sdlc.mjs` constants your profile declares as deviations — the overwrite of
    `sdlc/bindings/` reverts them — and run the § 4 re-check against the profile.
-2. Re-copy `test/sdlc.test.mjs` and `test/fixtures/issue-46-body.md` (§ 4) and run them.
+2. Re-copy the binding tests (`test/sdlc-*.test.mjs`, `test/sdlc-helpers.mjs` and
+   `test/fixtures/issue-46-body.md`; § 4) and run them.
 3. Bump `SPEC_VERSION`, and diff the profile against the new `PROFILE.md` template for keys added
    since your version.
 
@@ -560,7 +563,8 @@ fork as follows:
 - **Placeholders** — diff your profile against the new `PROFILE.md` template and fill new keys.
 - **Lane behaviour** — re-read the named lanes and check your declared deviations still apply.
 - **CLI commands** — re-copy the binding, re-apply its declared constants, and re-copy and re-run
-  its tests (`test/sdlc.test.mjs` with `test/fixtures/issue-46-body.md`).
+  its tests (`test/sdlc-*.test.mjs` with `test/sdlc-helpers.mjs` and
+  `test/fixtures/issue-46-body.md`; § 4).
 - **Breaking** — follow the entry's migration line before the overwrite.
 
 **Bare-sha pin.** A `model-repo vX.Y.Z` pin is valid only when that tag exists upstream. A fork
@@ -696,12 +700,18 @@ needs moved out of `sdlc/bindings/gh-issue/BINDING.md` into a new `DISPATCHER.md
 each worker pass reads less; the dispatcher reads both files. No rule, command or key changed.
 Copy `DISPATCHER.md` together with `BINDING.md`, `labels.md`, `bindings/README.md`, `README.md`,
 `dispatch.md`, `focus.md` and `attended.md` in one sync: the new `BINDING.md` without the rest
-leaves the dispatcher without its operation rows. A fork that runs `test/sdlc.test.mjs` needs
+leaves the dispatcher without its operation rows. A fork that runs the binding tests needs
 `DISPATCHER.md` too. If you pasted the scheduled, focused or attended prompt somewhere, re-paste
 it; an old paste still works, because `dispatch.md` itself names the file. The example cap values
 in § 3 rose to 250000 and 750000, above a measured median design pass and full tail; your own
 values are yours to keep. The `ado-feature` and `ado-pbi` bindings have no such file, and their
 forks have nothing to do.
+
+**Binding tests split by area (#149).** A change a fork that carries the gh-issue binding tests
+must act on. The single file `test/sdlc.test.mjs` is now `test/sdlc-*.test.mjs`, one file per
+area, plus `test/sdlc-helpers.mjs`; no test changed. Copy the new set (§ 4), delete the old
+`test/sdlc.test.mjs` (left in place, it runs every test twice), and re-apply any tests you added
+to it in the matching new file.
 
 **Known downstreams (optional).** model-repo's `README.md` keeps a `## Known downstreams` section,
 one line per fork: the repo, its pinned version, and optionally the date it pinned. A fork adds
