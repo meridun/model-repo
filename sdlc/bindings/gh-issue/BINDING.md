@@ -144,7 +144,7 @@ the constants at its top (`DEFAULT_BRANCH`, `PROD_BRANCH`, `worktreeRootFor`, an
 progress-stall thresholds `NO_PROGRESS_CONTINUE_LIMIT`, `REPEATED_CLASS_LIMIT`,
 `PING_PONG_CYCLES`). Pure helpers are
 exported and the `gh`/`git` executors injectable, so adaptations are unit-testable without GitHub
-(`test/sdlc.test.mjs`). It resolves the repo root as three directories above itself — keep it at
+(`test/sdlc-*.test.mjs`). It resolves the repo root as three directories above itself — keep it at
 `sdlc/bindings/gh-issue/` in the adopting repo, or adjust `runSdlc`'s `root` default.
 
 **Worktree root.** The CLI takes no setting for `<WORKTREE_ROOT>`: `worktreeRootFor` derives it
