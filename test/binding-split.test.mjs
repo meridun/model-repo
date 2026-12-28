@@ -6,6 +6,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { resolveReaders } from '../scripts/report-read-cost.mjs';
 
 const pathOf = (rel) => fileURLToPath(new URL(`../${rel}`, import.meta.url));
 const read = (rel) => fs.readFileSync(pathOf(rel), 'utf8').replace(/\r\n/g, '\n');
@@ -209,5 +210,13 @@ describe('gh-issue binding split by reader', () => {
       assert.match(text, /sdlc\/bindings\/<BINDING>\/BINDING\.md/);
       assert.doesNotMatch(text, /DISPATCHER\.md/);
     }
+  });
+
+  it('agrees with the read-cost report on the worker\'s files', () => {
+    const reported = resolveReaders(pathOf(''))
+      .filter(({ reader }) => reader.startsWith('worker:'))
+      .flatMap(({ files }) => files)
+      .filter((file) => file !== 'sdlc/bindings/gh-issue/BINDING.md');
+    assert.deepEqual([...new Set(reported)].toSorted(), WORKER_FILES.toSorted());
   });
 });

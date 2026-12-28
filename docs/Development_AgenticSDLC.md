@@ -559,6 +559,36 @@ or unknown lane labels routes to a human instead of being interpreted.
   under [the label protocol](#the-label-protocol): labels are derived, prose is a mirror, edges are
   the truth.
 
+## Read cost per reader
+
+Every dispatch cycle and every worker pass starts by loading a fixed set of files, whatever the
+issue. `node scripts/report-read-cost.mjs [--json]` (or `npm run report:read-cost`) prints that set
+per reader, with lines and characters per file. It is a report, not a gate.
+
+Baseline, measured 2026-12-28 at `dev` commit `504bcda` with this repo's profile (`gh-issue`
+binding):
+
+| Reader | Lines | Characters | Lines without the agent file |
+|---|---|---|---|
+| dispatcher (scheduled) | 1,871 | 172,807 | n/a |
+| focused | 1,948 | 177,790 | n/a |
+| attended | 2,126 | 188,724 | n/a |
+| worker:intake | 1,197 | 104,608 | 1,146 |
+| worker:design | 1,138 | 99,031 | 1,087 |
+| worker:build | 1,179 | 104,175 | 1,128 |
+| worker:verify | 1,128 | 99,944 | 1,077 |
+| worker:audit | 1,051 | 93,004 | 1,000 |
+| worker:ship | 1,102 | 97,138 | 1,051 |
+
+Targets with no optional module enabled (#147):
+
+- **Dispatcher:** at most 1,300 lines, for the scheduled dispatcher.
+- **Lane worker:** at most 900 lines, for the largest lane, not counting the worker agent file
+  (the last column).
+
+A character is a Unicode code point, and CRLF counts as LF. The instructions the harness injects
+by itself (`CLAUDE.md` and the L1 file it includes) are not counted.
+
 ## Lessons from production runs
 
 Each line is an observed failure and the rule it produced.
